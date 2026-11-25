@@ -1,0 +1,37 @@
+# Dependencias
+node_modules/
+backend/.venv/
+backend/node_modules/
+frontend/node_modules/
+.agents/
+skills-lock.json
+
+
+# Variables de entorno (contraseñas, JWT_SECRET, etc.)
+.env
+backend/.env
+frontend/.env
+
+# Builds
+dist/
+build/
+frontend/dist/
+backend/dist/
+
+# Logs
+npm-debug.log*
+*.log
+
+# Editor / OS
+.vscode/
+.DS_Store
+
+scan-sonar.ps1
+backend/sonar-project.properties
+frontend/sonar-project.properties
+
+uploads/
+# Fotografías privadas de donaciones (se conservan en volumen local)
+backend/storage/**
+!backend/storage/donaciones/.gitkeep
+frontend/.env.local
