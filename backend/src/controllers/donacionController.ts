@@ -1,14 +1,10 @@
 // src/controllers/donacionController.ts
-// ============================================================================
-// CAPA: Presentación (HTTP). Solo traduce req → service → res.
-// ============================================================================
 import type { Request, Response, NextFunction } from 'express';
 import { donacionService } from '../services/donacionService';
 import { actorDesdeRequest } from '../middlewares/donacionAccess';
 
 type Handler = (req: Request, res: Response) => Promise<void>;
 
-/** Envuelve el handler: cualquier error cae en el manejador de errores. */
 const manejar =
   (fn: Handler) =>
   (req: Request, res: Response, next: NextFunction): void => {
@@ -18,6 +14,14 @@ const manejar =
 const actor = (req: Request) => actorDesdeRequest(req);
 
 export const donacionController = {
+  campanasActivasPublicas: manejar(async (_req, res) => {
+    res.status(200).json(await donacionService.campanasActivas());
+  }),
+
+  registrarPublicaEconomica: manejar(async (req, res) => {
+    res.status(201).json(await donacionService.registrarPublicaEconomica(req.body, req.file));
+  }),
+
   fotos: manejar(async (req, res) => {
     res.status(200).json(await donacionService.listarFotos(actor(req), req.params.id));
   }),
@@ -39,6 +43,15 @@ export const donacionController = {
   inventario: manejar(async (_req, res) => {
     res.status(200).json(await donacionService.listarInventario());
   }),
+  estantes: manejar(async (_req, res) => {
+    res.status(200).json(await donacionService.listarEstantes());
+  }),
+  crearEstante: manejar(async (req, res) => {
+    res.status(201).json(await donacionService.crearEstante(actor(req), req.body));
+  }),
+  reubicarInventario: manejar(async (req, res) => {
+    res.status(200).json(await donacionService.reubicarInventario(actor(req), req.params.id, req.body));
+  }),
 
   catalogos: manejar(async (_req, res) => {
     res.status(200).json(await donacionService.catalogos());
@@ -50,6 +63,26 @@ export const donacionController = {
 
   buscarDonantes: manejar(async (req, res) => {
     res.status(200).json(await donacionService.buscarDonantes(req.query.q));
+  }),
+
+  crearDonanteRapido: manejar(async (req, res) => {
+    res.status(201).json(await donacionService.crearDonanteRapido(actor(req), req.body));
+  }),
+
+  voluntariosRecojo: manejar(async (_req, res) => {
+    res.status(200).json(await donacionService.voluntariosRecojo());
+  }),
+
+  listarRecojosMapa: manejar(async (req, res) => {
+    res.status(200).json(await donacionService.listarRecojosMapa(actor(req)));
+  }),
+
+  actualizarRecojo: manejar(async (req, res) => {
+    res.status(200).json(await donacionService.actualizarRecojo(actor(req), req.params.id, req.body));
+  }),
+
+  gastosRecojo: manejar(async (req, res) => {
+    res.status(200).json(await donacionService.listarGastosRecojo(req.query));
   }),
 
   beneficiariosAsignables: manejar(async (_req, res) => {
@@ -118,5 +151,8 @@ export const donacionController = {
 
   reporte: manejar(async (req, res) => {
     res.status(200).json(await donacionService.reporte(actor(req), req.query));
+  }),
+  miUbicacion: manejar(async (req, res) => {
+    res.status(200).json(await donacionService.miUbicacion(actor(req)));
   }),
 };

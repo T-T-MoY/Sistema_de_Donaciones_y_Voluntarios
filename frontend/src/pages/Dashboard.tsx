@@ -3,6 +3,7 @@ import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { Link } from 'react-router-dom';
 import { usuarioApi } from '../api/usuario.api';
+import donacionApi from '../api/donacion.api';
 import ConfirmModal from '../components/ui/ConfirmModal';
 import type { SolicitudVoluntario, SolicitudBeneficiario } from '../types/usuario.types';
 
@@ -76,7 +77,7 @@ const KPIS_POR_ROL: Record<RolKey, Kpi[]> = {
         { clave: 'convocatorias', etiqueta: 'Convocatorias', valor: '8', detalle: 'Disponibles', delta: '+3', tendencia: 'up', icono: ICONOS.megafono, acento: 'bg-success-soft text-success' },
     ],
     donante: [
-        { clave: 'donaciones', etiqueta: 'Donaciones', valor: '3', detalle: 'Aportes realizados', delta: '+1', tendencia: 'up', icono: ICONOS.corazon, acento: 'bg-success-soft text-success' },
+        { clave: 'donaciones', etiqueta: 'Mis donaciones', valor: '0', detalle: 'Tus aportes personales', delta: 'Propio', tendencia: 'flat', icono: ICONOS.corazon, acento: 'bg-success-soft text-success' },
         { clave: 'campanas', etiqueta: 'Campañas', valor: '2', detalle: 'Apoyadas este año', delta: '2026', tendencia: 'flat', icono: ICONOS.megafono, acento: 'bg-primary-soft text-primary' },
         { clave: 'impacto', etiqueta: 'Impacto', valor: '45', detalle: 'Personas alcanzadas', delta: '+12', tendencia: 'up', icono: ICONOS.tendencia, acento: 'bg-warning-soft text-warning' },
         { clave: 'voluntariados', etiqueta: 'Voluntariados', valor: '1', detalle: 'Participación activa', delta: 'Activo', tendencia: 'flat', icono: ICONOS.usuarios, acento: 'bg-info-soft text-info' },
@@ -624,6 +625,24 @@ const Dashboard = () => {
         }
     }, [rolFiltro, rolesActivos]);
 
+    // Conteo real de donaciones según rol (el backend filtra: solo Admin ve total global; Donante solo ve las suyas)
+    const [totalDonacionesVisibles, setTotalDonacionesVisibles] = useState<number | null>(null);
+
+    useEffect(() => {
+        let activo = true;
+        donacionApi
+            .listar({ page: 1, limit: 1 })
+            .then((r) => {
+                if (activo) setTotalDonacionesVisibles(r.total);
+            })
+            .catch(() => {
+                if (activo) setTotalDonacionesVisibles(0);
+            });
+        return () => {
+            activo = false;
+        };
+    }, [usuario?.id_usuario, esAdmin]);
+
     // KPIs unificados sin duplicados (máximo 4 tarjetas arriba)
     const kpisUnificados = useMemo<Kpi[]>(() => {
         const vistos = new Set<string>();
@@ -633,13 +652,23 @@ const Dashboard = () => {
                 const claveNormalizada = kpi.clave === 'voluntariados' ? 'convocatorias' : kpi.clave;
                 if (!vistos.has(claveNormalizada)) {
                     vistos.add(claveNormalizada);
-                    resultado.push(kpi);
+                    if (kpi.clave === 'donaciones') {
+                        resultado.push({
+                            ...kpi,
+                            etiqueta: esAdmin ? 'Donaciones totales' : 'Mis donaciones',
+                            valor: totalDonacionesVisibles === null ? '…' : String(totalDonacionesVisibles),
+                            detalle: esAdmin ? 'Total registrado en plataforma' : 'Tus aportes personales',
+                            delta: esAdmin ? 'Global' : 'Solo tus datos',
+                        });
+                    } else {
+                        resultado.push(kpi);
+                    }
                 }
                 if (resultado.length >= 4) return resultado;
             }
         }
         return resultado;
-    }, [rolesActivos]);
+    }, [rolesActivos, esAdmin, totalDonacionesVisibles]);
 
     // Módulos unificados y deduplicados por clave
     const modulosVisibles = useMemo<Modulo[]>(() => {

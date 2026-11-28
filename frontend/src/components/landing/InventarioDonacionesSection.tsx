@@ -1,3 +1,5 @@
+import { Link } from 'react-router-dom';
+
 export function InventarioDonacionesSection() {
   return (
     <section id="inventario" className="py-20 bg-surface dark:bg-surface border-b border-border dark:border-border transition-colors">
@@ -26,10 +28,10 @@ export function InventarioDonacionesSection() {
                       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M4 21V5a2 2 0 012-2h8a2 2 0 012 2v16M4 21h16M16 21V9h2a2 2 0 012 2v10M8 7h4M8 11h4M8 15h4" />
                     </svg>
                   </span>
-                  <h4 className="font-bold text-white">Modalidad Exclusivamente Presencial</h4>
+                  <h4 className="font-bold text-white">Modalidad Presencial y Recojo</h4>
                 </div>
                 <p className="text-xs text-on-primary/80 leading-relaxed">
-                  Para garantizar la calidad e higiene de los bienes, estas donaciones se reciben <strong>únicamente de manera física en nuestra sucursal central</strong>.
+                  Para garantizar la calidad e higiene de los bienes, estas donaciones se reciben <strong>en nuestra sucursal central o mediante recojo coordinado con voluntarios</strong>.
                 </p>
               </div>
 
@@ -43,7 +45,7 @@ export function InventarioDonacionesSection() {
                   <h4 className="font-bold text-white">Registro y Trazabilidad Oficial</h4>
                 </div>
                 <p className="text-xs text-on-primary/80 leading-relaxed">
-                  Un <strong>administrador autorizado</strong> inspecciona los artículos, genera el comprobante digital y lo asocia formalmente a tu cuenta de donante en el sistema.
+                  Un <strong>administrador autorizado</strong> verifica los artículos o aportes, genera el comprobante digital y los clasifica en el almacén con estante asignado.
                 </p>
               </div>
             </div>
@@ -55,17 +57,38 @@ export function InventarioDonacionesSection() {
                 <p className="text-xs text-on-primary/80 mt-0.5">Horario de atención: Lunes a Viernes de 08:30 a 17:30</p>
               </div>
 
-              <a
-                href="https://maps.google.com"
-                target="_blank"
-                rel="noreferrer"
-                className="inline-flex shrink-0 items-center justify-center gap-2 px-6 py-3 bg-cream hover:bg-white text-primary font-bold rounded-xl text-sm transition-all shadow-lg"
-              >
-                Ver Ubicación en Mapa
-                <svg aria-hidden="true" className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.2} d="M7 17L17 7M7 7h10v10" />
-                </svg>
-              </a>
+              <div className="flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => window.dispatchEvent(new CustomEvent('abrir-ayudanos'))}
+                  className="inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 px-5 py-3 bg-cream hover:bg-white text-primary font-bold rounded-xl text-sm transition-all shadow-lg"
+                >
+                  ♥ Ayúdanos (QR / Transferencia)
+                </button>
+                <Link
+                  to="/registro"
+                  className="inline-flex shrink-0 items-center justify-center gap-2 px-5 py-3 bg-white/15 hover:bg-white/25 text-white border border-white/25 font-bold rounded-xl text-sm transition-all"
+                >
+                  Registrarse como Donante
+                </Link>
+                <Link
+                  to="/donaciones"
+                  className="inline-flex shrink-0 items-center justify-center gap-2 px-5 py-3 bg-white/10 hover:bg-white/20 text-white font-semibold rounded-xl text-xs transition-all"
+                >
+                  Ir a Donaciones
+                </Link>
+                <a
+                  href="https://maps.google.com"
+                  target="_blank"
+                  rel="noreferrer"
+                  className="inline-flex shrink-0 items-center justify-center gap-2 px-4 py-3 bg-white/10 hover:bg-white/20 text-white font-semibold rounded-xl text-xs transition-all"
+                >
+                  Ver Ubicación
+                  <svg aria-hidden="true" className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.2} d="M7 17L17 7M7 7h10v10" />
+                  </svg>
+                </a>
+              </div>
             </div>
           </div>
         </div>

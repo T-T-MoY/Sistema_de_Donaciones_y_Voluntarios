@@ -13,6 +13,7 @@ import { useFotoPerfil } from '../../hooks/useFotoPerfil';
 import ThemeToggle from '../ui/ThemeToggle';
 import { useTheme } from '../../context/ThemeContext';
 import IconLogo from '../../assets/logo.svg?react';
+import DonacionPublicaModal from '../donaciones/DonacionPublicaModal';
 
 const ENLACES = [
   { href: '#como-funciona', label: 'Cómo funciona', enDesarrollo: false },
@@ -28,6 +29,13 @@ export const LandingNavbar = () => {
 
   const [menuAbierto, setMenuAbierto] = useState(false);
   const [menuMovil, setMenuMovil] = useState(false);
+  const [ayudanosAbierto, setAyudanosAbierto] = useState(false);
+
+  useEffect(() => {
+    const abrir = () => setAyudanosAbierto(true);
+    window.addEventListener('abrir-ayudanos', abrir);
+    return () => window.removeEventListener('abrir-ayudanos', abrir);
+  }, []);
   const menuRef = useRef<HTMLDivElement>(null);
 
   const isAdmin = (usuario?.roles || [usuario?.rol || '']).some((rol) => ['Admin', 'Administrador'].includes(rol));
@@ -116,7 +124,13 @@ export const LandingNavbar = () => {
         {/* ZONA DERECHA */}
         <div className="flex items-center gap-2 md:gap-2.5">
           <ThemeToggle variant={theme === 'dark' ? 'dark' : 'default'} />
-
+          <button
+            type="button"
+            onClick={() => setAyudanosAbierto(true)}
+            className={`${ctaGold} inline-flex`}
+          >
+            ♥ Ayúdanos
+          </button>
           {isAuthenticated ? (
             <>
               <Link to={isAdmin ? '/usuarios' : '/dashboard'} className={`${ctaGhost} hidden sm:inline-flex`}>
@@ -287,6 +301,10 @@ export const LandingNavbar = () => {
           </div>
         </div>
       )}
+      <DonacionPublicaModal
+        isOpen={ayudanosAbierto}
+        onClose={() => setAyudanosAbierto(false)}
+      />
     </header>
   );
 };

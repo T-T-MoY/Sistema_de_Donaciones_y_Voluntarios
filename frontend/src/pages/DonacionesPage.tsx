@@ -1,16 +1,4 @@
-/**
- * ============================================================================
- * ARCHIVO: DonacionesPage.tsx
- * PÁGINA: Gestión de Donaciones (/donaciones). Una sola pantalla con pestañas
- * según el rol: el Administrador ve Donaciones · Inventario y asignaciones · Reportes; el
- * resto de roles ve únicamente su historial.
- *
- * SPRINT 3 — Integración: si se llega desde /campanas con ?campanaId=X el modal
- * de nueva donación se abre automáticamente con esa campaña pre-seleccionada.
- * ============================================================================
- */
-
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useAuth } from '../hooks/useAuth';
 import { useSearchParams } from 'react-router-dom';
 import DonacionesTab from '../components/donaciones/DonacionesTab';
@@ -18,48 +6,75 @@ import AsignacionesTab from '../components/donaciones/AsignacionesTab';
 import ReportesTab from '../components/donaciones/ReportesTab';
 import InventarioTab from '../components/donaciones/InventarioTab';
 import EntregasTab from '../components/donaciones/EntregasTab';
-import type { RolDonaciones } from '../types/donacion.types';
+import MapaRecojosLista from '../components/donaciones/MapaRecojo';
+import donacionApi from '../api/donacion.api';
+import {
+  ETIQUETA_ESTADO_RECOJO,
+  ETIQUETA_FINANCIADO,
+  ETIQUETA_TAMANO_CARGA,
+  ETIQUETA_TRANSPORTE,
+} from '../utils/donacionFormat';
+import type { RecojoDetalle, RolDonaciones } from '../types/donacion.types';
 
-type Pestana = 'donaciones' | 'inventario' | 'reportes';
-
-const ROLES_VALIDOS: RolDonaciones[] = ['Administrador', 'Donante', 'Voluntario', 'Beneficiario'];
-
-const PESTANAS: { id: Pestana; etiqueta: string }[] = [
-  { id: 'donaciones', etiqueta: 'Donaciones' },
-  { id: 'inventario', etiqueta: 'Inventario y asignaciones' },
-  { id: 'reportes', etiqueta: 'Reportes' },
-];
+type Pestana = 'donaciones' | 'mapa_recojos' | 'inventario' | 'reportes';
 
 const DonacionesPage = () => {
   const { usuario } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
-  const [pestana, setPestana] = useState<Pestana>(() => {
-    const solicitada = searchParams.get('seccion');
-    return PESTANAS.some((p) => p.id === solicitada)
-      ? (solicitada as Pestana)
-      : 'donaciones';
-  });
   const campanaIdDesdeUrl = searchParams.get('campanaId');
   const [campanaIdInicial, setCampanaIdInicial] = useState<number | undefined>(
     campanaIdDesdeUrl ? Number(campanaIdDesdeUrl) : undefined
   );
 
+  const roles = (usuario?.roles?.length ? usuario.roles : [usuario?.rol || '']).map((r) => r.trim());
+  const rolesLower = roles.map((r) => r.toLowerCase());
+  const esAdmin = rolesLower.includes('administrador') || rolesLower.includes('admin');
+  const esVoluntario = rolesLower.includes('voluntario') || Boolean(usuario?.es_coordinador);
+  const esBeneficiario = rolesLower.includes('beneficiario');
+
+  const rol: RolDonaciones = esAdmin
+    ? 'Administrador'
+    : esVoluntario
+      ? 'Voluntario'
+      : esBeneficiario && !rolesLower.includes('donante')
+        ? 'Beneficiario'
+        : 'Donante';
+
+  const pestanasDisponibles: { id: Pestana; etiqueta: string }[] = [
+    { id: 'donaciones', etiqueta: 'Donaciones' },
+    ...(esAdmin || esVoluntario ? [{ id: 'mapa_recojos' as Pestana, etiqueta: 'Mapa de recojos' }] : []),
+    ...(esAdmin ? [{ id: 'inventario' as Pestana, etiqueta: 'Inventario y asignaciones' }] : []),
+    ...(esAdmin ? [{ id: 'reportes' as Pestana, etiqueta: 'Reportes' }] : []),
+  ];
+
+  const [pestana, setPestana] = useState<Pestana>(() => {
+    const solicitada = searchParams.get('seccion') as Pestana | null;
+    if (solicitada && pestanasDisponibles.some((p) => p.id === solicitada)) return solicitada;
+    return 'donaciones';
+  });
+
+  const [recojos, setRecojos] = useState<RecojoDetalle[]>([]);
+  const [cargandoRecojos, setCargandoRecojos] = useState(false);
+
+  const cargarRecojos = useCallback(async () => {
+    if (!esAdmin && !esVoluntario) return;
+    setCargandoRecojos(true);
+    try {
+      setRecojos(await donacionApi.listarRecojosMapa());
+    } catch {
+      setRecojos([]);
+    } finally {
+      setCargandoRecojos(false);
+    }
+  }, [esAdmin, esVoluntario]);
+
   useEffect(() => {
     if (campanaIdDesdeUrl) setSearchParams({}, { replace: true });
   }, []);
 
-  const roles = usuario?.roles || [usuario?.rol || ''];
-  const rol = (roles.includes('Administrador') ? 'Administrador' : roles.includes('Voluntario') ? 'Voluntario' : roles.includes('Beneficiario') ? 'Beneficiario' : 'Donante') as RolDonaciones;
-  const esAdmin = rol === 'Administrador';
-
-  if (!ROLES_VALIDOS.includes(rol)) {
-    return (
-      <div className="mx-auto max-w-xl px-4 py-16 text-center">
-        <h1 className="font-display text-2xl font-extrabold text-text">Sin acceso</h1>
-        <p className="mt-2 text-sm text-text-muted">Tu rol no tiene acceso a la Gestión de donaciones.</p>
-      </div>
-    );
-  }
+  useEffect(() => {
+    if (pestana === 'mapa_recojos') void cargarRecojos();
+  }, [pestana, cargarRecojos]);
 
   return (
     <div className="mx-auto -mt-2 w-full max-w-6xl space-y-6 px-4 pb-6 pt-0 sm:px-6 md:-mt-4 md:pb-10">
@@ -68,9 +83,9 @@ const DonacionesPage = () => {
         <h1 className="font-display text-2xl font-extrabold tracking-[-0.04em] text-text md:text-3xl">Gestión de donaciones</h1>
       </header>
 
-      {esAdmin && (
+      {pestanasDisponibles.length > 1 && (
         <div role="tablist" aria-label="Secciones de donaciones" className="flex gap-1 overflow-x-auto rounded-2xl border border-border bg-surface p-1">
-          {PESTANAS.map((p) => {
+          {pestanasDisponibles.map((p) => {
             const activa = pestana === p.id;
             return (
               <button
@@ -92,8 +107,83 @@ const DonacionesPage = () => {
         </div>
       )}
 
-      <div role="tabpanel" id={`panel-${pestana}`} aria-labelledby={esAdmin ? `tab-${pestana}` : undefined}>
-        {pestana === 'donaciones' && <DonacionesTab rol={rol} campanaIdInicial={campanaIdInicial} onCampanaIdConsumido={() => setCampanaIdInicial(undefined)} />}
+      <div role="tabpanel" id={`panel-${pestana}`}>
+        {pestana === 'donaciones' && (
+          <DonacionesTab
+            rol={rol}
+            campanaIdInicial={campanaIdInicial}
+            onCampanaIdConsumido={() => setCampanaIdInicial(undefined)}
+          />
+        )}
+
+        {(esAdmin || esVoluntario) && pestana === 'mapa_recojos' && (
+          <section className="space-y-5">
+            <div className="flex flex-wrap items-end justify-between gap-3">
+              <div>
+                <h2 className="font-display text-xl font-extrabold text-text">Mapa de recojos presenciales</h2>
+                <p className="mt-1 text-sm text-text-muted">
+                  Visualiza dónde recoger cada donación, el voluntario asignado, el tamaño de la carga y el medio de transporte.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void cargarRecojos()}
+                className="press rounded-xl border border-border bg-surface px-4 py-2 text-xs font-bold uppercase tracking-[0.08em] text-text hover:bg-surface-elevated"
+              >
+                {cargandoRecojos ? 'Actualizando…' : 'Actualizar mapa'}
+              </button>
+            </div>
+
+            <MapaRecojosLista recojos={recojos} altura="430px" />
+
+            <div className="overflow-x-auto rounded-2xl border border-border bg-surface">
+              <table className="w-full min-w-[780px] text-left text-sm">
+                <thead className="bg-surface-elevated text-xs uppercase tracking-wide text-text-muted">
+                  <tr>
+                    <th className="px-4 py-3">Donación</th>
+                    <th className="px-4 py-3">Dirección</th>
+                    <th className="px-4 py-3">Carga y tamaño</th>
+                    <th className="px-4 py-3">Voluntario</th>
+                    <th className="px-4 py-3">Transporte y pasaje</th>
+                    <th className="px-4 py-3">Estado</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border">
+                  {recojos.map((r) => (
+                    <tr key={r.id_recojo}>
+                      <td className="px-4 py-3 font-semibold text-primary">{r.donacion_codigo}</td>
+                      <td className="px-4 py-3 text-text">{r.direccion_recojo}</td>
+                      <td className="px-4 py-3">
+                        <p className="font-medium text-text">{r.descripcion_carga}</p>
+                        <p className="text-xs text-text-muted">{ETIQUETA_TAMANO_CARGA[r.tamano_carga]}</p>
+                      </td>
+                      <td className="px-4 py-3 text-text-muted">{r.voluntario_nombre ?? 'Sin asignar'}</td>
+                      <td className="px-4 py-3">
+                        <p className="text-text">{ETIQUETA_TRANSPORTE[r.tipo_transporte]}</p>
+                        <p className="text-xs text-text-muted">
+                          {r.costo_transporte_bob.toFixed(2)} Bs · {ETIQUETA_FINANCIADO[r.financiado_por]}
+                        </p>
+                      </td>
+                      <td className="px-4 py-3">
+                        <span className="rounded-full bg-primary-soft px-2.5 py-1 text-xs font-semibold text-primary">
+                          {ETIQUETA_ESTADO_RECOJO[r.estado_recojo]}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                  {!cargandoRecojos && recojos.length === 0 && (
+                    <tr>
+                      <td colSpan={6} className="px-4 py-10 text-center text-text-muted">
+                        Aún no hay recojos presenciales registrados.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        )}
+
         {esAdmin && pestana === 'inventario' && (
           <div className="space-y-8">
             <InventarioTab />
@@ -104,6 +194,7 @@ const DonacionesPage = () => {
             <EntregasTab />
           </div>
         )}
+
         {esAdmin && pestana === 'reportes' && <ReportesTab />}
       </div>
     </div>

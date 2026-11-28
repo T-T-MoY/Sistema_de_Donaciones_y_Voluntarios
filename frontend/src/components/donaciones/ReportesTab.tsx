@@ -168,13 +168,54 @@ const ReportesTab = () => {
                   {reporte.resumen.economico.map((x) => (
                     <li key={x.moneda} className="text-sm">
                       <p className="font-display text-xl font-extrabold tabular-nums text-text">{formatoCantidad(x.registrado, x.moneda)}</p>
-                      <p className="text-xs text-text-muted">Asignado {formatoNumero(x.asignado)} · Saldo {formatoNumero(x.saldo)}</p>
+                      <p className="text-xs text-text-muted">
+                        Asignado {formatoNumero(x.asignado)}
+                        {x.moneda === 'BOB' && (reporte.resumen.gastos_recojo_bob ?? 0) > 0
+                          ? ` · Gastos recojo -${formatoNumero(reporte.resumen.gastos_recojo_bob)} Bs`
+                          : ''}
+                        {' '}· Saldo neto {formatoNumero(x.saldo)}
+                      </p>
                     </li>
                   ))}
                 </ul>
               )}
+              {(reporte.resumen.gastos_recojo_bob ?? 0) > 0 && (
+                <div className="mt-3 rounded-xl border border-warning/30 bg-warning-soft/50 px-3 py-2 text-xs text-text">
+                  <strong>Egresos por pasajes de recojo:</strong> -{formatoNumero(reporte.resumen.gastos_recojo_bob)} Bs
+                </div>
+              )}
             </div>
           </div>
+
+          {reporte.resumen.gastos_recojo && reporte.resumen.gastos_recojo.length > 0 && (
+            <div className={`${tarjeta} overflow-x-auto`}>
+              <div className="border-b border-border bg-surface px-5 py-3">
+                <p className={claseTituloSeccion}>Descuentos por gastos de recojo (cubiertos por la asociación)</p>
+              </div>
+              <table className="w-full text-left text-sm">
+                <thead>
+                  <tr className="border-b border-border bg-surface text-[10px] font-bold uppercase tracking-[0.14em] text-text-muted">
+                    <th className="px-5 py-2.5">Fecha</th>
+                    <th className="px-3 py-2.5">Donación</th>
+                    <th className="px-3 py-2.5">Voluntario</th>
+                    <th className="px-3 py-2.5">Descripción</th>
+                    <th className="px-5 py-2.5 text-right">Monto descontado</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-border">
+                  {reporte.resumen.gastos_recojo.map((g) => (
+                    <tr key={g.id_gasto}>
+                      <td className="px-5 py-2.5 text-text-muted">{formatoFecha(g.fecha_gasto)}</td>
+                      <td className="px-3 py-2.5 font-semibold text-primary">{g.donacion_codigo}</td>
+                      <td className="px-3 py-2.5 text-text">{g.voluntario_nombre ?? '—'}</td>
+                      <td className="px-3 py-2.5 text-text-muted">{g.descripcion}</td>
+                      <td className="px-5 py-2.5 text-right font-bold tabular-nums text-error">-{formatoNumero(g.monto_bob)} Bs</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
 
           {reporte.resumen.bienes.length > 0 && (
             <div className={`${tarjeta} overflow-x-auto`}>

@@ -691,4 +691,373 @@ CREATE TRIGGER trg_promover_voluntario_por_asistencia
 AFTER INSERT OR UPDATE OF asistio, estado ON participa
 FOR EACH ROW EXECUTE FUNCTION fn_promover_voluntario_por_asistencia();
 
+-- =========================================================
+-- EXTENSIÓN MÓDULO 2 (GRUPO 13): DONACIÓN ANÓNIMA, ESTANTES
+-- DE ALMACÉN, RECOJO PRESENCIAL CON MAPA Y GASTOS BOLIVIA
+-- =========================================================
 
+-- 1. Soporte para donación anónima
+ALTER TABLE donacion
+    ADD COLUMN IF NOT EXISTS es_anonima BOOLEAN NOT NULL DEFAULT FALSE;
+
+ALTER TABLE donacion
+    ALTER COLUMN donante_usuario_id DROP NOT NULL;
+
+ALTER TABLE donacion
+    DROP CONSTRAINT IF EXISTS chk_donacion_donante_o_anonima;
+
+ALTER TABLE donacion
+    ADD CONSTRAINT chk_donacion_donante_o_anonima
+    CHECK (es_anonima = TRUE OR donante_usuario_id IS NOT NULL);
+
+-- 2. Catálogo de estantes y ubicaciones del almacén
+CREATE TABLE IF NOT EXISTS almacen_estante (
+    id_estante     SERIAL PRIMARY KEY,
+    codigo         VARCHAR(20)  NOT NULL UNIQUE,
+    nombre         VARCHAR(100) NOT NULL,
+    pasillo        VARCHAR(40)  NOT NULL,
+    nivel          VARCHAR(30)  NOT NULL,
+    tipo_permitido VARCHAR(15)  NOT NULL DEFAULT 'TODOS'
+                   CHECK (tipo_permitido IN ('ALIMENTO', 'MATERIAL', 'TODOS')),
+    capacidad_ref  VARCHAR(80),
+    activo         BOOLEAN      NOT NULL DEFAULT TRUE
+);
+
+ALTER TABLE inventario
+    ADD COLUMN IF NOT EXISTS id_estante INT REFERENCES almacen_estante(id_estante) ON DELETE SET NULL;
+
+ALTER TABLE inventario
+    ADD COLUMN IF NOT EXISTS posicion_detalle VARCHAR(80);
+
+CREATE INDEX IF NOT EXISTS idx_inventario_estante ON inventario(id_estante);
+
+-- 3. Recojo presencial (mapa, voluntario asignado, carga y transporte tarifas Bolivia)
+CREATE TABLE IF NOT EXISTS donacion_recojo (
+    id_recojo             SERIAL PRIMARY KEY,
+    id_donacion           INT NOT NULL UNIQUE REFERENCES donacion(id_donacion) ON DELETE CASCADE,
+    voluntario_usuario_id INT REFERENCES voluntario(id_usuario) ON DELETE RESTRICT,
+    direccion_recojo      VARCHAR(255) NOT NULL,
+    latitud               DECIMAL(10,8),
+    longitud              DECIMAL(11,8),
+    descripcion_carga     VARCHAR(255) NOT NULL,
+    tamano_carga          VARCHAR(20)  NOT NULL DEFAULT 'PEQUENO'
+                          CHECK (tamano_carga IN ('PEQUENO', 'MEDIANO', 'GRANDE_PESADO')),
+    tipo_transporte       VARCHAR(25)  NOT NULL DEFAULT 'TRANSPORTE_PROPIO'
+                          CHECK (tipo_transporte IN (
+                              'TRANSPORTE_PROPIO',
+                              'BICICLETA',
+                              'SCOOTER',
+                              'MINIBUS_CORTO',
+                              'MINIBUS_LARGO',
+                              'TRUFI',
+                              'TAXI',
+                              'CAMION',
+                              'OTRO'
+                          )),
+    costo_transporte_bob  NUMERIC(10,2) NOT NULL DEFAULT 0 CHECK (costo_transporte_bob >= 0),
+    financiado_por        VARCHAR(15)   NOT NULL DEFAULT 'NINGUNO'
+                          CHECK (financiado_por IN ('NINGUNO', 'DONANTE', 'ASOCIACION')),
+    estado_recojo         VARCHAR(20)   NOT NULL DEFAULT 'PENDIENTE'
+                          CHECK (estado_recojo IN ('PENDIENTE', 'EN_CAMINO', 'RECOGIDA', 'ENTREGADA_ALMACEN')),
+    fecha_recojo          TIMESTAMP,
+    observaciones         TEXT,
+    CONSTRAINT chk_recojo_coords CHECK (
+        (latitud  IS NULL OR latitud  BETWEEN -90 AND 90) AND
+        (longitud IS NULL OR longitud BETWEEN -180 AND 180)
+    ),
+    CONSTRAINT chk_recojo_propio_sin_costo CHECK (
+        tipo_transporte NOT IN ('TRANSPORTE_PROPIO', 'BICICLETA', 'SCOOTER')
+        OR (costo_transporte_bob = 0 AND financiado_por = 'NINGUNO')
+    )
+);
+
+CREATE INDEX IF NOT EXISTS idx_donacion_recojo_voluntario ON donacion_recojo(voluntario_usuario_id);
+CREATE INDEX IF NOT EXISTS idx_donacion_recojo_estado     ON donacion_recojo(estado_recojo);
+
+-- 4. Gastos de recojo descontados del fondo de donaciones económicas (BOB)
+CREATE TABLE IF NOT EXISTS donacion_gasto_recojo (
+    id_gasto                  SERIAL PRIMARY KEY,
+    id_recojo                 INT NOT NULL UNIQUE REFERENCES donacion_recojo(id_recojo) ON DELETE RESTRICT,
+    id_donacion               INT NOT NULL REFERENCES donacion(id_donacion) ON DELETE RESTRICT,
+    voluntario_usuario_id     INT REFERENCES voluntario(id_usuario) ON DELETE RESTRICT,
+    monto_bob                 NUMERIC(10,2) NOT NULL CHECK (monto_bob > 0),
+    descripcion               VARCHAR(300)  NOT NULL,
+    registrado_por_usuario_id INT NOT NULL REFERENCES usuario(id_usuario) ON DELETE RESTRICT,
+    fecha_gasto               TIMESTAMP NOT NULL DEFAULT (CURRENT_TIMESTAMP AT TIME ZONE 'America/La_Paz')
+);
+
+CREATE INDEX IF NOT EXISTS idx_gasto_recojo_fecha ON donacion_gasto_recojo(fecha_gasto DESC);
+
+-- =========================================================
+-- MÓDULO 4: GESTIÓN DE VOLUNTARIOS (UNIFICADO)
+-- =========================================================
+-- =========================================================
+-- MÓDULO 4: GESTIÓN DE VOLUNTARIOS
+-- Archivo: 03_gestion_voluntarios.sql
+-- Base de datos: bd_donaciones_voluntariado
+--
+-- IMPORTANTE:
+-- Este script agrega tablas nuevas del Grupo 4.
+-- No modifica las tablas existentes de otros grupos.
+-- =========================================================
+
+
+-- =========================================================
+-- 1. DISPONIBILIDAD_VOLUNTARIO
+-- Registra los días y horarios específicos disponibles
+-- de cada voluntario.
+-- =========================================================
+
+CREATE TABLE IF NOT EXISTS disponibilidad_voluntario (
+    id_disponibilidad SERIAL PRIMARY KEY,
+
+    id_voluntario INT NOT NULL,
+
+    dia_semana VARCHAR(15) NOT NULL
+        CHECK (dia_semana IN (
+            'Lunes',
+            'Martes',
+            'Miercoles',
+            'Jueves',
+            'Viernes',
+            'Sabado',
+            'Domingo'
+        )),
+
+    hora_inicio TIME NOT NULL,
+
+    hora_fin TIME NOT NULL,
+
+    estado BOOLEAN NOT NULL DEFAULT TRUE,
+
+    CONSTRAINT fk_disponibilidad_voluntario
+        FOREIGN KEY (id_voluntario)
+        REFERENCES voluntario(id_usuario)
+        ON DELETE CASCADE,
+
+    CONSTRAINT chk_disponibilidad_horas
+        CHECK (hora_fin > hora_inicio)
+);
+
+CREATE INDEX IF NOT EXISTS idx_disponibilidad_voluntario
+    ON disponibilidad_voluntario(id_voluntario);
+
+CREATE INDEX IF NOT EXISTS idx_disponibilidad_dia
+    ON disponibilidad_voluntario(dia_semana);
+
+
+-- =========================================================
+-- 2. HISTORIAL_VOLUNTARIO
+-- Registra los cambios administrativos realizados sobre
+-- el estado de un voluntario.
+-- =========================================================
+
+CREATE TABLE IF NOT EXISTS historial_voluntario (
+    id_historial SERIAL PRIMARY KEY,
+
+    id_voluntario INT NOT NULL,
+
+    estado_anterior VARCHAR(20),
+
+    estado_nuevo VARCHAR(20) NOT NULL
+        CHECK (estado_nuevo IN (
+            'Pendiente',
+            'Aprobado',
+            'Rechazado'
+        )),
+
+    cambiado_por INT,
+
+    motivo TEXT,
+
+    fecha_cambio TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    CONSTRAINT fk_historial_voluntario
+        FOREIGN KEY (id_voluntario)
+        REFERENCES voluntario(id_usuario)
+        ON DELETE CASCADE,
+
+    CONSTRAINT fk_historial_usuario
+        FOREIGN KEY (cambiado_por)
+        REFERENCES usuario(id_usuario)
+        ON DELETE SET NULL,
+
+    CONSTRAINT chk_historial_estado_anterior
+        CHECK (
+            estado_anterior IS NULL
+            OR estado_anterior IN (
+                'Pendiente',
+                'Aprobado',
+                'Rechazado'
+            )
+        )
+);
+
+CREATE INDEX IF NOT EXISTS idx_historial_voluntario
+    ON historial_voluntario(id_voluntario);
+
+CREATE INDEX IF NOT EXISTS idx_historial_fecha
+    ON historial_voluntario(fecha_cambio);
+
+CREATE INDEX IF NOT EXISTS idx_historial_estado
+    ON historial_voluntario(estado_nuevo);
+
+
+-- =========================================================
+-- FIN DEL MÓDULO 4: GESTIÓN DE VOLUNTARIOS
+-- TABLAS CONSERVADAS:
+-- 1. disponibilidad_voluntario
+-- 2. historial_voluntario
+-- =========================================================
+
+CREATE OR REPLACE FUNCTION registrar_historial_voluntario_estado()
+RETURNS TRIGGER AS $$
+BEGIN
+    IF OLD.estado IS DISTINCT FROM NEW.estado THEN
+        INSERT INTO historial_voluntario
+            (id_voluntario, estado_anterior, estado_nuevo, cambiado_por, motivo)
+        VALUES (
+            NEW.id_usuario,
+            OLD.estado,
+            NEW.estado,
+            NEW.revisado_por,
+            CASE WHEN NEW.estado = 'Rechazado' THEN NEW.motivo_rechazo ELSE NULL END
+        );
+    END IF;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+DROP TRIGGER IF EXISTS trg_historial_voluntario_estado ON voluntario;
+CREATE TRIGGER trg_historial_voluntario_estado
+AFTER UPDATE OF estado ON voluntario
+FOR EACH ROW
+EXECUTE FUNCTION registrar_historial_voluntario_estado();
+
+-- =========================================================
+-- MÓDULO 5: BENEFICIARIOS Y AYUDAS (UNIFICADO)
+-- =========================================================
+-- Iteración 5. Migración aditiva; ejecutar con ON_ERROR_STOP sobre bases existentes.
+-- Extensión propia del módulo; no cambia las tablas ni flujos anteriores.
+CREATE TABLE IF NOT EXISTS beneficiario_ayuda_ficha (
+    id_usuario INT PRIMARY KEY REFERENCES beneficiario(id_usuario),
+    tipo_documento VARCHAR(25) NOT NULL CHECK (tipo_documento IN ('CI','NIT','Pasaporte','Personeria juridica'))
+);
+
+CREATE TABLE IF NOT EXISTS solicitud_ayuda (
+    id_solicitud SERIAL PRIMARY KEY,
+    beneficiario_usuario_id INT NOT NULL REFERENCES beneficiario(id_usuario),
+    tipo_ayuda VARCHAR(30) NOT NULL CHECK (tipo_ayuda IN ('Alimentaria','Material','Economica','Salud','Vivienda','Educacion','Otra')),
+    descripcion TEXT NOT NULL CHECK (length(trim(descripcion)) BETWEEN 10 AND 4000),
+    prioridad VARCHAR(10) NOT NULL CHECK (prioridad IN ('Baja','Media','Alta')),
+    fecha_solicitud DATE NOT NULL DEFAULT (CURRENT_TIMESTAMP AT TIME ZONE 'America/La_Paz')::date,
+    estado VARCHAR(15) NOT NULL DEFAULT 'Pendiente' CHECK (estado IN ('Pendiente','Aprobada','Rechazada')),
+    creado_por INT NOT NULL REFERENCES usuario(id_usuario),
+    creado_en TIMESTAMPTZ NOT NULL DEFAULT now(),
+    actualizado_en TIMESTAMPTZ NOT NULL DEFAULT now(),
+    version INT NOT NULL DEFAULT 1,
+    UNIQUE (id_solicitud, beneficiario_usuario_id)
+);
+CREATE INDEX IF NOT EXISTS idx_solicitud_ayuda_beneficiario ON solicitud_ayuda(beneficiario_usuario_id, estado);
+
+CREATE TABLE IF NOT EXISTS evaluacion_ayuda (
+    id_evaluacion SERIAL PRIMARY KEY,
+    id_solicitud INT NOT NULL REFERENCES solicitud_ayuda(id_solicitud),
+    administrador_id INT NOT NULL REFERENCES administrador(id_usuario),
+    estado VARCHAR(15) NOT NULL CHECK (estado IN ('Pendiente','Aprobada','Rechazada')),
+    observaciones TEXT NOT NULL CHECK (length(trim(observaciones)) BETWEEN 5 AND 2000),
+    fecha TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Relación CAMPAÑA–BENEFICIARIO del MER, con trazabilidad a la solicitud.
+CREATE TABLE IF NOT EXISTS apoya_a (
+    id_apoyo SERIAL PRIMARY KEY,
+    id_solicitud INT NOT NULL,
+    beneficiario_usuario_id INT NOT NULL,
+    id_campana INT NOT NULL REFERENCES campana(id_campana),
+    tipo_apoyo VARCHAR(150) NOT NULL,
+    descripcion TEXT NOT NULL,
+    responsable_id INT NOT NULL REFERENCES usuario(id_usuario),
+    estado VARCHAR(15) NOT NULL DEFAULT 'Pendiente' CHECK (estado IN ('Pendiente','Preparada','Entregada')),
+    fecha_programada DATE,
+    fecha_entrega DATE,
+    creado_por INT NOT NULL REFERENCES administrador(id_usuario),
+    creado_en TIMESTAMPTZ NOT NULL DEFAULT now(),
+    actualizado_en TIMESTAMPTZ NOT NULL DEFAULT now(),
+    version INT NOT NULL DEFAULT 1,
+    FOREIGN KEY (id_solicitud, beneficiario_usuario_id) REFERENCES solicitud_ayuda(id_solicitud, beneficiario_usuario_id),
+    UNIQUE (id_solicitud, id_campana),
+    CHECK ((estado = 'Entregada' AND fecha_entrega IS NOT NULL) OR (estado <> 'Entregada' AND fecha_entrega IS NULL))
+);
+CREATE INDEX IF NOT EXISTS idx_apoya_a_beneficiario ON apoya_a(beneficiario_usuario_id, estado);
+
+CREATE TABLE IF NOT EXISTS apoyo_historial (
+    id_evento SERIAL PRIMARY KEY,
+    id_apoyo INT NOT NULL REFERENCES apoya_a(id_apoyo),
+    actor_id INT NOT NULL REFERENCES usuario(id_usuario),
+    estado VARCHAR(15) NOT NULL,
+    descripcion TEXT NOT NULL,
+    fecha TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Documentos privados: nunca se publican en /uploads.
+CREATE TABLE IF NOT EXISTS solicitud_ayuda_adjunto (
+    id_adjunto SERIAL PRIMARY KEY,
+    id_solicitud INT NOT NULL REFERENCES solicitud_ayuda(id_solicitud),
+    nombre VARCHAR(180) NOT NULL,
+    mime VARCHAR(50) NOT NULL CHECK (mime IN ('application/pdf','image/jpeg','image/png')),
+    contenido BYTEA NOT NULL CHECK (octet_length(contenido) <= 10485760),
+    creado_en TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Fotografías privadas que documentan entregas de la quinta iteración.
+CREATE TABLE IF NOT EXISTS apoyo_evidencia (
+    id_evidencia SERIAL PRIMARY KEY,
+    id_apoyo INT NOT NULL REFERENCES apoya_a(id_apoyo),
+    nombre VARCHAR(180) NOT NULL,
+    mime VARCHAR(20) NOT NULL CHECK (mime IN ('image/jpeg','image/png','image/webp')),
+    contenido BYTEA NOT NULL CHECK (octet_length(contenido) BETWEEN 12 AND 5242880),
+    descripcion VARCHAR(500) NOT NULL DEFAULT '',
+    sha256 CHAR(64) NOT NULL,
+    subido_por INT NOT NULL REFERENCES administrador(id_usuario),
+    creado_en TIMESTAMPTZ NOT NULL DEFAULT now(),
+    UNIQUE (id_apoyo, sha256)
+);
+
+-- =========================================================
+-- MÓDULO 6: NOTIFICACIONES Y REPORTES (UNIFICADO)
+-- =========================================================
+-- Sprint 6: Gestión de Notificaciones y Reportes
+-- Migración aditiva: no modifica ni elimina tablas existentes.
+CREATE TABLE IF NOT EXISTS sprint6_notificacion (
+  id_notificacion SERIAL PRIMARY KEY,
+  creado_por INT NOT NULL REFERENCES usuario(id_usuario) ON DELETE RESTRICT,
+  asunto VARCHAR(180) NOT NULL,
+  mensaje TEXT NOT NULL,
+  programada_para TIMESTAMPTZ,
+  estado VARCHAR(15) NOT NULL DEFAULT 'PENDIENTE' CHECK (estado IN ('PENDIENTE','PROGRAMADA','ENVIADA')),
+  creada_en TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  fecha_envio TIMESTAMPTZ
+);
+CREATE TABLE IF NOT EXISTS sprint6_notificacion_destinatario (
+  id_destinatario SERIAL PRIMARY KEY,
+  id_notificacion INT NOT NULL REFERENCES sprint6_notificacion(id_notificacion) ON DELETE CASCADE,
+  id_usuario INT NOT NULL REFERENCES usuario(id_usuario) ON DELETE RESTRICT,
+  correo VARCHAR(150) NOT NULL,
+  estado VARCHAR(12) NOT NULL DEFAULT 'PENDIENTE' CHECK (estado IN ('PENDIENTE','ENVIADA')),
+  intentos INT NOT NULL DEFAULT 0,
+  error TEXT,
+  fecha_envio TIMESTAMPTZ,
+  UNIQUE(id_notificacion,id_usuario)
+);
+CREATE TABLE IF NOT EXISTS sprint6_auditoria (
+  id_auditoria BIGSERIAL PRIMARY KEY,
+  id_usuario INT REFERENCES usuario(id_usuario) ON DELETE SET NULL,
+  accion VARCHAR(80) NOT NULL,
+  entidad VARCHAR(80) NOT NULL,
+  detalle JSONB NOT NULL DEFAULT '{}'::jsonb,
+  fecha TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+CREATE INDEX IF NOT EXISTS idx_sprint6_notificacion_estado ON sprint6_notificacion(estado,programada_para);
+CREATE INDEX IF NOT EXISTS idx_sprint6_destinatario_notificacion ON sprint6_notificacion_destinatario(id_notificacion,estado);
+CREATE INDEX IF NOT EXISTS idx_sprint6_auditoria_fecha ON sprint6_auditoria(fecha DESC);

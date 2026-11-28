@@ -1,18 +1,13 @@
-/**
- * ============================================================================
- * ARCHIVO: donacionFormat.ts
- * Etiquetas y formateo del módulo Gestión de Donaciones.
- * Las fechas llegan como texto local de Bolivia (AAAA-MM-DDTHH:MM:SS) y se
- * formatean por texto, sin `new Date`, para no depender de la zona horaria.
- * ============================================================================
- */
-
 import type {
   EstadoAsignacion,
   EstadoDonacion,
   EstadoMaterial,
+  EstadoRecojo,
+  FinanciadoPor,
   MetodoPago,
+  TamanoCarga,
   TipoDonacion,
+  TipoTransporteRecojo,
 } from '../types/donacion.types';
 
 export const ETIQUETA_TIPO: Record<TipoDonacion, string> = {
@@ -46,15 +41,46 @@ export const ETIQUETA_METODO_PAGO: Record<MetodoPago, string> = {
   QR: 'QR',
 };
 
+export const ETIQUETA_TAMANO_CARGA: Record<TamanoCarga, string> = {
+  PEQUENO: 'Pequeño / liviano (mochila, bolsa)',
+  MEDIANO: 'Mediano (1–3 cajas o bultos)',
+  GRANDE_PESADO: 'Grande / pesado (requiere vehículo o camión)',
+};
+
+export const ETIQUETA_TRANSPORTE: Record<TipoTransporteRecojo, string> = {
+  TRANSPORTE_PROPIO: 'Transporte propio (sin pasaje)',
+  BICICLETA: 'Bicicleta (sin pasaje)',
+  SCOOTER: 'Scooter (sin pasaje)',
+  MINIBUS_CORTO: 'Minibús tramo corto (3,00 Bs)',
+  MINIBUS_LARGO: 'Minibús tramo largo (3,50 Bs)',
+  TRUFI: 'Trufi (3,50 Bs)',
+  TAXI: 'Taxi / Radiotaxi',
+  CAMION: 'Camión / Camioneta de carga',
+  OTRO: 'Otro transporte público',
+};
+
+export const ETIQUETA_FINANCIADO: Record<FinanciadoPor, string> = {
+  NINGUNO: 'Sin costo (voluntario)',
+  DONANTE: 'Pagado por el donante al voluntario',
+  ASOCIACION: 'Descontado del fondo de la asociación (BOB)',
+};
+
+export const ETIQUETA_ESTADO_RECOJO: Record<EstadoRecojo, string> = {
+  PENDIENTE: 'Pendiente de recojo',
+  EN_CAMINO: 'Voluntario en camino',
+  RECOGIDA: 'Recogida',
+  ENTREGADA_ALMACEN: 'Entregada en almacén',
+};
+
 export const ETIQUETA_ACCION: Record<string, string> = {
   REGISTRAR: 'Registro',
   MODIFICAR: 'Modificación',
   ANULAR: 'Anulación',
   ASIGNAR: 'Asignación',
   CANCELAR_ASIGNACION: 'Cancelación de asignación',
+  REGISTRAR_ENTREGA: 'Entrega física',
 };
 
-/** 1234.5 → "1.234,5" (formato es-BO) */
 export const formatoNumero = (n: number | null | undefined): string =>
   n === null || n === undefined
     ? '—'
@@ -63,25 +89,21 @@ export const formatoNumero = (n: number | null | undefined): string =>
 export const formatoCantidad = (n: number | null | undefined, unidad: string | null | undefined): string =>
   n === null || n === undefined ? '—' : `${formatoNumero(n)}${unidad ? ` ${unidad.trim()}` : ''}`;
 
-/** "2026-11-22T14:05:00" → "22/11/2026" */
 export const formatoFecha = (iso: string | null | undefined): string => {
   if (!iso) return '—';
   const [a, m, d] = iso.slice(0, 10).split('-');
   return a && m && d ? `${d}/${m}/${a}` : iso;
 };
 
-/** "2026-11-22T14:05:00" → "22/11/2026 14:05" */
 export const formatoFechaHora = (iso: string | null | undefined): string => {
   if (!iso) return '—';
   const hora = iso.length >= 16 ? iso.slice(11, 16) : '';
   return `${formatoFecha(iso)}${hora ? ` ${hora}` : ''}`;
 };
 
-/** Fecha de hoy (AAAA-MM-DD) en hora de Bolivia, para atributos min/max de inputs. */
 export const hoyBolivia = (): string =>
   new Date().toLocaleDateString('en-CA', { timeZone: 'America/La_Paz' });
 
-/** Suma un día a AAAA-MM-DD (para el mínimo de la fecha de vencimiento). */
 export const mananaBolivia = (): string => {
   const [a, m, d] = hoyBolivia().split('-').map(Number);
   const f = new Date(Date.UTC(a, m - 1, d + 1));

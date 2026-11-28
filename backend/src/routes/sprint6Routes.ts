@@ -29,7 +29,7 @@ router.get('/reportes', async (req, res) => {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(desde) || !/^\d{4}-\d{2}-\d{2}$/.test(hasta) || desde > hasta) { error(res, 400, 'Rango de fechas inválido.'); return; }
     let result;
     if (tipo === 'donaciones') {
-      let sql = `SELECT to_char(d.fecha_donacion,'DD/MM/YYYY HH24:MI') AS fecha_donacion, d.id_donacion, d.codigo, d.tipo_donacion, d.cantidad, d.estado, d.campana_id, c.nombre AS campana, u.nombre || ' ' || u.apellido AS donante FROM donacion d JOIN usuario u ON u.id_usuario=d.donante_usuario_id LEFT JOIN campana c ON c.id_campana=d.campana_id WHERE d.fecha_donacion::date BETWEEN $1 AND $2`;
+      let sql = `SELECT to_char(d.fecha_donacion,'DD/MM/YYYY HH24:MI') AS fecha_donacion, d.id_donacion, d.codigo, d.tipo_donacion, d.cantidad, d.estado, d.campana_id, c.nombre AS campana, CASE WHEN d.es_anonima THEN 'Donante Anónimo' ELSE u.nombre || ' ' || u.apellido END AS donante FROM donacion d LEFT JOIN usuario u ON u.id_usuario=d.donante_usuario_id LEFT JOIN campana c ON c.id_campana=d.campana_id WHERE d.fecha_donacion::date BETWEEN $1 AND $2`;
       const params: unknown[] = [desde, hasta];
       if (!esAdmin(req) && !esCoord(req)) { sql += ' AND d.donante_usuario_id=$3'; params.push(id); }
       if (campanaId) { params.push(campanaId); sql += ` AND d.campana_id=$${params.length}`; }
