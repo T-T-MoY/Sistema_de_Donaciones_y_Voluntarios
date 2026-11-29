@@ -45,7 +45,7 @@ export const seguimientoRepository = {
         ON u.id_usuario = p.id_voluntario
       INNER JOIN actividad a
         ON a.id_actividad = p.id_actividad
-      WHERE p.estado <> 'Cancelado'
+      WHERE p.estado IN ('Inscrito', 'Confirmado', 'Asistio', 'No_Asistio')
     `;
 
     const parametros: (string | number)[] = [];
@@ -162,7 +162,7 @@ export const seguimientoRepository = {
       FROM actividad a
       INNER JOIN participa p
         ON p.id_actividad = a.id_actividad
-      WHERE p.estado <> 'Cancelado'
+      WHERE p.estado IN ('Inscrito', 'Confirmado', 'Asistio', 'No_Asistio')
       ORDER BY fecha DESC, a.nombre ASC
     `;
 
@@ -185,7 +185,7 @@ export const seguimientoRepository = {
       FROM usuario u
       INNER JOIN participa p
         ON p.id_voluntario = u.id_usuario
-      WHERE p.estado <> 'Cancelado'
+      WHERE p.estado IN ('Inscrito', 'Confirmado', 'Asistio', 'No_Asistio')
       ORDER BY voluntario_nombre ASC
     `;
 

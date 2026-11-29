@@ -1,17 +1,11 @@
-/**
- * ============================================================================
- * ARCHIVO: comprobantePdf.ts
- * Genera y descarga el comprobante de una donación (jsPDF, en el navegador).
- * El NÚMERO de comprobante lo emite el backend; aquí solo se presenta.
- * ============================================================================
- */
-
 import type { DonacionDetalle } from '../types/donacion.types';
 import {
   ETIQUETA_ESTADO,
   ETIQUETA_ESTADO_MATERIAL,
+  ETIQUETA_FINANCIADO,
   ETIQUETA_METODO_PAGO,
   ETIQUETA_TIPO,
+  ETIQUETA_TRANSPORTE,
   formatoCantidad,
   formatoFechaHora,
   formatoFecha,
@@ -24,7 +18,6 @@ export const descargarComprobante = async (d: DonacionDetalle, mostrarDonante = 
   const ancho = doc.internal.pageSize.getWidth();
   const anulado = d.comprobante.estado === 'ANULADO';
 
-  // Cabecera
   doc.setFillColor(17, 28, 45);
   doc.rect(0, 0, ancho, 26, 'F');
   doc.setTextColor(255, 255, 255);
@@ -35,7 +28,6 @@ export const descargarComprobante = async (d: DonacionDetalle, mostrarDonante = 
   doc.setFont('helvetica', 'normal');
   doc.text('Comprobante de donación', 12, 19);
 
-  // Número y fecha
   doc.setTextColor(17, 28, 45);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(13);
@@ -45,9 +37,12 @@ export const descargarComprobante = async (d: DonacionDetalle, mostrarDonante = 
   doc.setTextColor(90, 100, 115);
   doc.text(`Emitido: ${formatoFechaHora(d.comprobante.fecha_emision)}`, ancho - 12, 38, { align: 'right' });
 
-  // Filas de datos
   const filas: [string, string][] = [['Código de donación', d.codigo]];
-  if (mostrarDonante && d.donante_nombre) filas.push(['Donante', d.donante_nombre]);
+  if (d.es_anonima) {
+    filas.push(['Donante', 'Donante Anónimo']);
+  } else if (mostrarDonante && d.donante_nombre) {
+    filas.push(['Donante', d.donante_nombre]);
+  }
   filas.push(['Tipo', ETIQUETA_TIPO[d.tipo_donacion]]);
   if (d.categoria) filas.push([d.tipo_donacion === 'ALIMENTO' ? 'Tipo de alimento' : 'Tipo de material', d.categoria]);
   if (d.nombre_item) filas.push(['Artículo', d.nombre_item]);
@@ -62,36 +57,40 @@ export const descargarComprobante = async (d: DonacionDetalle, mostrarDonante = 
     if (d.estado_material) filas.push(['Estado del material', ETIQUETA_ESTADO_MATERIAL[d.estado_material]]);
   }
   filas.push(['Fecha de donación', formatoFechaHora(d.fecha_donacion)]);
-  filas.push(['Modalidad', d.modalidad === 'PRESENCIAL' ? 'Presencial' : 'En línea']);
-  if (d.voluntario_nombre) filas.push(['Recibida por (voluntario)', d.voluntario_nombre]);
+  filas.push(['Modalidad', d.modalidad === 'PRESENCIAL' ? 'Presencial' : 'En línea (Web)']);
+  if (d.voluntario_nombre) filas.push(['Voluntario', d.voluntario_nombre]);
+  if (d.recojo) {
+    filas.push(['Lugar de recojo', d.recojo.direccion_recojo]);
+    filas.push(['Transporte', `${ETIQUETA_TRANSPORTE[d.recojo.tipo_transporte]} (${d.recojo.costo_transporte_bob.toFixed(2)} Bs · ${ETIQUETA_FINANCIADO[d.recojo.financiado_por]})`]);
+  }
   filas.push(['Estado de la donación', ETIQUETA_ESTADO[d.estado]]);
 
-  let y = 50;
+  let y = 48;
   filas.forEach(([k, v]) => {
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(8.5);
+    doc.setFontSize(8);
     doc.setTextColor(90, 100, 115);
     doc.text(k.toUpperCase(), 12, y);
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(10.5);
+    doc.setFontSize(9.5);
     doc.setTextColor(17, 28, 45);
-    const lineas = doc.splitTextToSize(v, ancho - 24 - 52) as string[];
-    doc.text(lineas, 64, y);
-    y += Math.max(7, lineas.length * 5 + 2);
+    const lineas = doc.splitTextToSize(v, ancho - 24 - 50) as string[];
+    doc.text(lineas, 62, y);
+    y += Math.max(6.5, lineas.length * 4.5 + 2);
     doc.setDrawColor(220, 228, 238);
-    doc.line(12, y - 4.2, ancho - 12, y - 4.2);
+    doc.line(12, y - 4, ancho - 12, y - 4);
   });
 
-  if (d.descripcion) {
-    y += 2;
+  if (d.descripcion && y < 185) {
+    y += 1.5;
     doc.setFont('helvetica', 'bold');
-    doc.setFontSize(8.5);
+    doc.setFontSize(8);
     doc.setTextColor(90, 100, 115);
     doc.text('DESCRIPCIÓN', 12, y);
     doc.setFont('helvetica', 'normal');
-    doc.setFontSize(10);
+    doc.setFontSize(9.5);
     doc.setTextColor(17, 28, 45);
-    doc.text(doc.splitTextToSize(d.descripcion, ancho - 24) as string[], 12, y + 5);
+    doc.text(doc.splitTextToSize(d.descripcion, ancho - 24) as string[], 12, y + 4.5);
   }
 
   if (anulado) {

@@ -25,17 +25,25 @@ const anchos = { md: 'max-w-lg', lg: 'max-w-2xl', xl: 'max-w-4xl' };
 const ModalBase = ({ isOpen, titulo, subtitulo, ancho = 'lg', bloqueado = false, onClose, children, pie }: ModalBaseProps) => {
   const panelRef = useRef<HTMLDivElement>(null);
 
+  // 1. Bloquear scroll y enfocar el panel SOLO al abrir/cerrar el modal
   useEffect(() => {
     if (!isOpen) return;
     const previo = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     panelRef.current?.focus();
+    return () => {
+      document.body.style.overflow = previo;
+    };
+  }, [isOpen]);
+
+  // 2. Cerrar con ESC sin volver a robar el foco de los inputs
+  useEffect(() => {
+    if (!isOpen) return;
     const alPresionar = (e: KeyboardEvent): void => {
       if (e.key === 'Escape' && !bloqueado) onClose();
     };
     document.addEventListener('keydown', alPresionar);
     return () => {
-      document.body.style.overflow = previo;
       document.removeEventListener('keydown', alPresionar);
     };
   }, [isOpen, bloqueado, onClose]);

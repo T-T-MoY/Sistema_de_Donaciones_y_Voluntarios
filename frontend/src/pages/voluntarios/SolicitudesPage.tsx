@@ -6,6 +6,7 @@ import { useToast } from '../../context/ToastContext';
 import type { HistorialVoluntario, SolicitudVoluntario } from '../../types/usuario.types';
 import EstadoSolicitudBadge from '../../components/voluntarios/solicitudes/EstadoSolicitudBadge';
 import SolicitudDetalleDrawer from '../../components/voluntarios/solicitudes/SolicitudDetalleDrawer';
+import SolicitudesActividadesPanel from '../../components/voluntarios/solicitudes/SolicitudesActividadesPanel';
 
 type FiltroEstado = 'Todos' | 'Pendiente' | 'Aprobado' | 'Rechazado';
 
@@ -29,6 +30,7 @@ const mensajeError = (error: unknown) => {
 
 export default function SolicitudesPage() {
   const { exito, error: mostrarError } = useToast();
+  const [seccion, setSeccion] = useState<'voluntarios' | 'actividades'>('voluntarios');
   const [solicitudes, setSolicitudes] = useState<SolicitudVoluntario[]>([]);
   const [busqueda, setBusqueda] = useState('');
   const [filtro, setFiltro] = useState<FiltroEstado>('Todos');
@@ -129,6 +131,37 @@ export default function SolicitudesPage() {
         </span>
       </div>
 
+      <div className="flex flex-wrap gap-2" role="tablist" aria-label="Tipo de solicitudes">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={seccion === 'voluntarios'}
+          onClick={() => setSeccion('voluntarios')}
+          className={`rounded-lg px-4 py-2 text-sm font-medium transition-colors ${
+            seccion === 'voluntarios'
+              ? 'bg-primary text-on-primary'
+              : 'border border-border bg-surface-elevated text-text hover:bg-surface-sunken'
+          }`}
+        >
+          Solicitudes de voluntarios
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={seccion === 'actividades'}
+          onClick={() => setSeccion('actividades')}
+          className={`rounded-lg px-4 py-2 text-sm font-medium transition-colors ${
+            seccion === 'actividades'
+              ? 'bg-primary text-on-primary'
+              : 'border border-border bg-surface-elevated text-text hover:bg-surface-sunken'
+          }`}
+        >
+          Solicitudes de actividades
+        </button>
+      </div>
+
+      {seccion === 'voluntarios' ? (
+      <>
       <section className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4" aria-label="Resumen de solicitudes">
         <MetricCard label="Total de voluntarios" valor={conteos.total} tono="primary" icono="users" />
         <MetricCard label="Pendientes" valor={conteos.pendiente} tono="warning" icono="clock" />
@@ -262,6 +295,10 @@ export default function SolicitudesPage() {
           onAprobar={() => cambiarEstado(seleccionada, 'Aprobado')}
           onRechazar={(motivo) => cambiarEstado(seleccionada, 'Rechazado', motivo)}
         />
+      )}
+      </>
+      ) : (
+        <SolicitudesActividadesPanel />
       )}
     </main>
   );

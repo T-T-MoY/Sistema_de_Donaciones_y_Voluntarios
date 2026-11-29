@@ -1,12 +1,14 @@
 // src/repositories/donacionRepository.ts
-// ============================================================================
-// CAPA: Acceso a datos (PostgreSQL · SQL puro, parametrizado).
-// Único lugar donde se ejecuta SQL del módulo Gestión de Donaciones.
-// De las tablas de Usuarios solo se hacen SELECT (nunca INSERT/UPDATE/DELETE).
-// ============================================================================
 import type { PoolClient } from 'pg';
 import { pool } from '../config/database';
-import { ESTADOS_MATERIAL, METODOS_PAGO, MONEDAS, TIPOS_DONACION, ESTADOS_DONACION } from '../models/donacionModel';
+import {
+  ESTADOS_MATERIAL,
+  METODOS_PAGO,
+  MONEDAS,
+  TIPOS_DONACION,
+  ESTADOS_DONACION,
+  TARIFAS_TRANSPORTE_BOLIVIA,
+} from '../models/donacionModel';
 import type {
   ActorDonacion,
   AsignacionItem,
@@ -20,22 +22,23 @@ import type {
   EntregaPendienteItem,
   DonanteBusqueda,
   EstadoDonacion,
+  EstadoRecojo,
+  EstanteAlmacen,
   FiltrosAsignacion,
   FiltrosDonacion,
+  GastoRecojoItem,
   Modalidad,
   Paginado,
+  RecojoDetalle,
+  RecojoInputNormalizado,
   TipoDonacion,
+  VoluntarioRecojo,
 } from '../models/donacionModel';
 
 type Db = Pick<PoolClient, 'query'>;
 const db = (client?: Db): Db => client ?? pool;
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
-/** Hora de Bolivia como timestamp sin zona (convención de todo el módulo). */
 const AHORA = `(CURRENT_TIMESTAMP AT TIME ZONE 'America/La_Paz')`;
-/** Timestamp sin zona → texto ISO local (evita que Node lo reinterprete). */
 const TS = (col: string): string => `to_char(${col}, 'YYYY-MM-DD"T"HH24:MI:SS')`;
 
 const num = (v: unknown): number | null => (v === null || v === undefined ? null : Number(v));
@@ -60,12 +63,11 @@ export const conTransaccion = async <T>(fn: (client: PoolClient) => Promise<T>):
   }
 };
 
-// ---------------------------------------------------------------------------
-// Fragmentos SQL compartidos
-// ---------------------------------------------------------------------------
 const FROM_BASE = `
   FROM donacion d
-  JOIN usuario ud ON ud.id_usuario = d.donante_usuario_id
+  LEFT JOIN usuario ud ON ud.id_usuario = d.donante_usuario_id
+  LEFT JOIN usuario uv_l ON uv_l.id_usuario = d.voluntario_usuario_id
+  LEFT JOIN donacion_recojo rec ON rec.id_donacion = d.id_donacion
   LEFT JOIN detalle_alimento  da  ON da.id_donacion = d.id_donacion
   LEFT JOIN detalle_material  dm  ON dm.id_donacion = d.id_donacion
   LEFT JOIN detalle_economico de  ON de.id_donacion = d.id_donacion
@@ -79,15 +81,19 @@ const FROM_BASE = `
   ) asg ON TRUE
 `;
 
-// $1 es SIEMPRE el id del actor autenticado.
 const COLS_LISTA = `
-  d.id_donacion, d.codigo, d.tipo_donacion, d.modalidad, d.cantidad, d.cantidad_recibida,
+  d.id_donacion, d.codigo, d.tipo_donacion, d.modalidad, d.es_anonima,
+  d.cantidad, d.cantidad_recibida,
   COALESCE(um.codigo, de.moneda_codigo) AS unidad,
   cat.nombre AS categoria,
   d.descripcion, ${TS('d.fecha_donacion')} AS fecha_donacion,
   d.campana_id, c.nombre AS campana_nombre, d.estado, d.version,
-  d.donante_usuario_id, (ud.nombre || ' ' || ud.apellido) AS donante_nombre,
+  d.donante_usuario_id,
+  CASE WHEN d.es_anonima THEN 'Donante Anónimo' ELSE (ud.nombre || ' ' || ud.apellido) END AS donante_nombre,
   d.voluntario_usuario_id,
+  (uv_l.nombre || ' ' || uv_l.apellido) AS voluntario_nombre,
+  (rec.id_recojo IS NOT NULL) AS tiene_recojo,
+  rec.estado_recojo,
   asg.asignada AS cantidad_asignada,
   (d.cantidad_recibida - asg.asignada) AS saldo,
   (SELECT SUM(x.cantidad) FROM asignacion_donacion x
@@ -103,7 +109,7 @@ const FROM_DETALLE = `
 const COLS_DETALLE = `
   ${COLS_LISTA},
   d.registrado_por_usuario_id, (ur.nombre || ' ' || ur.apellido) AS registrado_por_nombre,
-  (uv.nombre || ' ' || uv.apellido) AS voluntario_nombre,
+  (uv.nombre || ' ' || uv.apellido) AS voluntario_nombre_det,
   d.motivo_anulacion, ${TS('d.fecha_anulacion')} AS fecha_anulacion,
   COALESCE(da.categoria_id, dm.categoria_id) AS categoria_id,
   COALESCE(da.nombre_producto, dm.nombre_material) AS nombre_item,
@@ -114,22 +120,26 @@ const COLS_DETALLE = `
   de.monto, de.moneda_codigo, de.metodo_pago, de.referencia_pago
 `;
 
-/** Restringe lo que cada rol puede ver. Usa $1 = id del actor. */
-const condicionAlcance = (rol: ActorDonacion['rol']): string | null => {
-  switch (rol) {
-    case 'Administrador':
-      return null;
-    case 'Donante':
-      return 'd.donante_usuario_id = $1';
-    case 'Voluntario':
-      return 'd.voluntario_usuario_id = $1';
-    case 'Beneficiario':
-      return `EXISTS (SELECT 1 FROM asignacion_donacion s
-                       WHERE s.donacion_id = d.id_donacion
-                         AND s.beneficiario_usuario_id = $1 AND s.estado = 'ACTIVA')`;
-    default:
-      return 'FALSE';
+const condicionAlcance = (actor: ActorDonacion): string | null => {
+  const roles = actor.roles?.length ? actor.roles : [actor.rol];
+  if (roles.includes('Administrador')) return null;
+
+  const partes: string[] = [];
+  if (roles.includes('Donante') || roles.includes('Voluntario') || roles.includes('Beneficiario')) {
+    partes.push('d.donante_usuario_id = $1');
+    partes.push('(d.registrado_por_usuario_id = $1 AND d.es_anonima = TRUE)');
   }
+  if (roles.includes('Voluntario')) {
+    partes.push('d.voluntario_usuario_id = $1');
+    partes.push('d.registrado_por_usuario_id = $1');
+    partes.push('rec.voluntario_usuario_id = $1');
+  }
+  if (roles.includes('Beneficiario')) {
+    partes.push(`EXISTS (SELECT 1 FROM asignacion_donacion s
+                          WHERE s.donacion_id = d.id_donacion
+                            AND s.beneficiario_usuario_id = $1 AND s.estado = 'ACTIVA')`);
+  }
+  return partes.length ? `(${partes.join(' OR ')})` : 'FALSE';
 };
 
 const construirWhere = (actor: ActorDonacion, f: FiltrosDonacion): { where: string; params: unknown[] } => {
@@ -140,7 +150,7 @@ const construirWhere = (actor: ActorDonacion, f: FiltrosDonacion): { where: stri
     return `$${params.length}`;
   };
 
-  const alcance = condicionAlcance(actor.rol);
+  const alcance = condicionAlcance(actor);
   if (alcance) cond.push(alcance);
 
   if (f.desde) cond.push(`d.fecha_donacion >= ${add(f.desde)}::date`);
@@ -148,7 +158,7 @@ const construirWhere = (actor: ActorDonacion, f: FiltrosDonacion): { where: stri
   if (f.tipo) cond.push(`d.tipo_donacion = ${add(f.tipo)}`);
   if (f.campana_id) cond.push(`d.campana_id = ${add(f.campana_id)}`);
   if (f.donante_id) cond.push(`d.donante_usuario_id = ${add(f.donante_id)}`);
-  if (f.voluntario_id) cond.push(`d.voluntario_usuario_id = ${add(f.voluntario_id)}`);
+  if (f.voluntario_id) cond.push(`(d.voluntario_usuario_id = ${add(f.voluntario_id)} OR rec.voluntario_usuario_id = ${add(f.voluntario_id)})`);
 
   if (f.estado) cond.push(`d.estado = ${add(f.estado)}`);
   else if (f.incluirAnuladas === false) cond.push(`d.estado <> 'ANULADA'`);
@@ -159,12 +169,15 @@ const construirWhere = (actor: ActorDonacion, f: FiltrosDonacion): { where: stri
     if (f.hoy) cond.push(`(da.id_donacion IS NULL OR da.fecha_vencimiento >= ${add(f.hoy)}::date)`);
   }
 
+  const roles = actor.roles?.length ? actor.roles : [actor.rol];
+  const veDonante = roles.includes('Administrador') || roles.includes('Voluntario');
   if (f.q) {
     const p = add(`%${f.q.replace(/[\\%_]/g, '\\$&')}%`);
-    if (actor.rol === 'Administrador' || actor.rol === 'Voluntario') {
+    if (veDonante) {
       cond.push(`(d.codigo ILIKE ${p} OR d.descripcion ILIKE ${p} OR ud.nombre ILIKE ${p}
-                  OR ud.apellido ILIKE ${p} OR (ud.nombre || ' ' || ud.apellido) ILIKE ${p} OR ud.correo ILIKE ${p})`);
-    } else if (actor.rol === 'Donante') {
+                  OR ud.apellido ILIKE ${p} OR (ud.nombre || ' ' || ud.apellido) ILIKE ${p}
+                  OR ud.correo ILIKE ${p} OR (d.es_anonima AND 'anónimo' ILIKE ${p}))`);
+    } else if (roles.includes('Donante')) {
       cond.push(`(d.codigo ILIKE ${p} OR d.descripcion ILIKE ${p})`);
     } else {
       cond.push(`d.codigo ILIKE ${p}`);
@@ -174,9 +187,6 @@ const construirWhere = (actor: ActorDonacion, f: FiltrosDonacion): { where: stri
   return { where: cond.length ? `WHERE ${cond.join(' AND ')}` : '', params };
 };
 
-// ---------------------------------------------------------------------------
-// Mapeo de filas
-// ---------------------------------------------------------------------------
 type Fila = Record<string, unknown>;
 
 const mapearLista = (r: Fila): DonacionListaItem => ({
@@ -184,6 +194,7 @@ const mapearLista = (r: Fila): DonacionListaItem => ({
   codigo: String(r.codigo),
   tipo_donacion: r.tipo_donacion as TipoDonacion,
   modalidad: r.modalidad as Modalidad,
+  es_anonima: Boolean(r.es_anonima),
   cantidad: numReq(r.cantidad),
   cantidad_recibida: numReq(r.cantidad_recibida),
   unidad: (r.unidad as string | null) ?? null,
@@ -191,11 +202,15 @@ const mapearLista = (r: Fila): DonacionListaItem => ({
   descripcion: (r.descripcion as string | null) ?? null,
   fecha_donacion: String(r.fecha_donacion),
   campana_id: num(r.campana_id),
+  campana_nombre: (r.campana_nombre as string | null) ?? null,
   estado: r.estado as EstadoDonacion,
   version: Number(r.version),
   donante_usuario_id: num(r.donante_usuario_id),
   donante_nombre: (r.donante_nombre as string | null) ?? null,
   voluntario_usuario_id: num(r.voluntario_usuario_id),
+  voluntario_nombre: (r.voluntario_nombre as string | null) ?? null,
+  tiene_recojo: Boolean(r.tiene_recojo),
+  estado_recojo: (r.estado_recojo as EstadoRecojo | null) ?? null,
   cantidad_asignada: num(r.cantidad_asignada),
   saldo: num(r.saldo),
   cantidad_beneficiario: num(r.cantidad_beneficiario),
@@ -218,29 +233,110 @@ const mapearAsignacion = (r: Fila): AsignacionItem => ({
   fecha_cancelacion: (r.fecha_cancelacion as string | null) ?? null,
 });
 
-// ---------------------------------------------------------------------------
-// Repositorio
-// ---------------------------------------------------------------------------
+const mapearRecojo = (r: Fila): RecojoDetalle => ({
+  id_recojo: Number(r.id_recojo),
+  id_donacion: Number(r.id_donacion),
+  donacion_codigo: r.donacion_codigo ? String(r.donacion_codigo) : undefined,
+  voluntario_usuario_id: num(r.voluntario_usuario_id),
+  voluntario_nombre: (r.voluntario_nombre as string | null) ?? null,
+  direccion_recojo: String(r.direccion_recojo),
+  latitud: num(r.latitud),
+  longitud: num(r.longitud),
+  descripcion_carga: String(r.descripcion_carga),
+  tamano_carga: r.tamano_carga as RecojoDetalle['tamano_carga'],
+  tipo_transporte: r.tipo_transporte as RecojoDetalle['tipo_transporte'],
+  costo_transporte_bob: numReq(r.costo_transporte_bob),
+  financiado_por: r.financiado_por as RecojoDetalle['financiado_por'],
+  estado_recojo: r.estado_recojo as EstadoRecojo,
+  fecha_recojo: (r.fecha_recojo as string | null) ?? null,
+  observaciones: (r.observaciones as string | null) ?? null,
+  donante_nombre: (r.donante_nombre as string | null) ?? null,
+  tipo_donacion: r.tipo_donacion ? (r.tipo_donacion as TipoDonacion) : undefined,
+});
+
 export const donacionRepository = {
-  // ========================= Catálogos / lookups =========================
   async catalogos(): Promise<CatalogosDonacion> {
-    const [cats, unis] = await Promise.all([
-      pool.query(
-        `SELECT id_categoria, nombre, tipo FROM donacion_categoria WHERE activa ORDER BY tipo, nombre`
-      ),
-      pool.query(
-        `SELECT id_unidad, codigo, nombre, permite_decimales FROM unidad_medida WHERE activa ORDER BY id_unidad`
-      ),
+    const [cats, unis, ests] = await Promise.all([
+      pool.query(`SELECT id_categoria, nombre, tipo FROM donacion_categoria WHERE activa ORDER BY tipo, nombre`),
+      pool.query(`SELECT id_unidad, codigo, nombre, permite_decimales FROM unidad_medida WHERE activa ORDER BY id_unidad`),
+      pool.query(`SELECT id_estante, codigo, nombre, pasillo, nivel, tipo_permitido, capacidad_ref, activo FROM almacen_estante WHERE activo ORDER BY pasillo, codigo`),
     ]);
     return {
       categorias: cats.rows,
       unidades: unis.rows,
+      estantes: ests.rows,
+      tarifas_transporte: TARIFAS_TRANSPORTE_BOLIVIA,
       monedas: MONEDAS,
       metodos_pago: METODOS_PAGO,
       estados_material: ESTADOS_MATERIAL,
       tipos_donacion: TIPOS_DONACION,
       estados_donacion: ESTADOS_DONACION,
     };
+  },
+
+  async listarEstantes(): Promise<EstanteAlmacen[]> {
+    const r = await pool.query(
+      `SELECT id_estante, codigo, nombre, pasillo, nivel, tipo_permitido, capacidad_ref, activo
+         FROM almacen_estante WHERE activo ORDER BY pasillo, codigo`
+    );
+    return r.rows;
+  },
+
+  async crearEstante(p: {
+    codigo: string;
+    nombre: string;
+    pasillo: string;
+    nivel: string;
+    tipo_permitido: 'ALIMENTO' | 'MATERIAL' | 'TODOS';
+    capacidad_ref: string | null;
+  }): Promise<EstanteAlmacen> {
+    const r = await pool.query(
+      `INSERT INTO almacen_estante (codigo, nombre, pasillo, nivel, tipo_permitido, capacidad_ref)
+       VALUES ($1, $2, $3, $4, $5, $6)
+       RETURNING id_estante, codigo, nombre, pasillo, nivel, tipo_permitido, capacidad_ref, activo`,
+      [p.codigo, p.nombre, p.pasillo, p.nivel, p.tipo_permitido, p.capacidad_ref]
+    );
+    return r.rows[0];
+  },
+
+  async obtenerEstante(idEstante: number, client?: Db): Promise<EstanteAlmacen | null> {
+    const r = await db(client).query(
+      `SELECT id_estante, codigo, nombre, pasillo, nivel, tipo_permitido, capacidad_ref, activo
+         FROM almacen_estante WHERE id_estante = $1 AND activo = TRUE`,
+      [idEstante]
+    );
+    return r.rows[0] ?? null;
+  },
+
+  async actualizarUbicacionInventario(
+    idInventario: number,
+    idEstante: number | null,
+    posicionDetalle: string | null,
+    ubicacionTexto: string
+  ) {
+    const r = await pool.query(
+      `UPDATE inventario
+          SET id_estante = $2, posicion_detalle = $3, ubicacion = $4
+        WHERE id_inventario = $1
+        RETURNING id_inventario, id_estante, posicion_detalle, ubicacion`,
+      [idInventario, idEstante, posicionDetalle, ubicacionTexto]
+    );
+    return r.rows[0] ?? null;
+  },
+
+  async asignarEstantePorRecepcion(
+    client: Db,
+    idRecepcion: number,
+    idEstante: number | null,
+    posicionDetalle: string | null,
+    ubicacionTexto: string
+  ): Promise<void> {
+    await client.query(
+      `UPDATE inventario
+          SET id_estante = $2, posicion_detalle = $3, ubicacion = $4
+        WHERE id_recepcion = $1`,
+      [idRecepcion, idEstante, posicionDetalle, ubicacionTexto]
+    );
   },
 
   async obtenerUsuario(
@@ -254,27 +350,141 @@ export const donacionRepository = {
     return r.rows[0] ?? null;
   },
 
+  /** Obtiene (o crea si no existe) el usuario técnico del portal público sin login. */
+  async obtenerOCrearUsuarioPortalPublico(client: Db): Promise<number> {
+    const existente = await client.query(
+      `SELECT id_usuario FROM usuario WHERE correo = 'portal.publico@donacionesbo.org' LIMIT 1`
+    );
+    if (existente.rowCount && existente.rows[0]) {
+      return Number(existente.rows[0].id_usuario);
+    }
+    const ins = await client.query(
+      `INSERT INTO usuario (nombre, apellido, correo, telefono, password, estado)
+       VALUES ('Portal', 'Público Web', 'portal.publico@donacionesbo.org', NULL, 'NO_LOGIN_PUBLIC_PORTAL', 'Inactivo')
+       RETURNING id_usuario`
+    );
+    return Number(ins.rows[0].id_usuario);
+  },
+
   async obtenerDonante(id: number, client?: Db): Promise<DonanteBusqueda | null> {
     const r = await db(client).query(
-      `SELECT u.id_usuario, u.nombre, u.apellido, u.correo, u.telefono, u.estado
-         FROM donante dn JOIN usuario u ON u.id_usuario = dn.id_usuario
-        WHERE dn.id_usuario = $1 AND u.estado <> 'Eliminado'`,
+      `SELECT u.id_usuario, u.nombre, u.apellido, u.correo, u.telefono, u.estado,
+              dn.direccion, dn.ubi_latitud, dn.ubi_longitud
+         FROM usuario u
+         LEFT JOIN donante dn ON dn.id_usuario = u.id_usuario
+        WHERE u.id_usuario = $1 AND u.estado <> 'Eliminado'`,
       [id]
     );
-    return r.rows[0] ?? null;
+    if (!r.rows[0]) return null;
+    const x = r.rows[0] as Fila;
+    return {
+      id_usuario: Number(x.id_usuario),
+      nombre: String(x.nombre),
+      apellido: String(x.apellido),
+      correo: String(x.correo),
+      telefono: (x.telefono as string | null) ?? null,
+      estado: String(x.estado),
+      direccion: (x.direccion as string | null) ?? null,
+      ubi_latitud: num(x.ubi_latitud),
+      ubi_longitud: num(x.ubi_longitud),
+    };
   },
 
   async buscarDonantes(q: string): Promise<DonanteBusqueda[]> {
     const like = `%${q.replace(/[\\%_]/g, '\\$&')}%`;
     const r = await pool.query(
-      `SELECT u.id_usuario, u.nombre, u.apellido, u.correo, u.telefono, u.estado
-         FROM donante dn JOIN usuario u ON u.id_usuario = dn.id_usuario
+      `SELECT u.id_usuario, u.nombre, u.apellido, u.correo, u.telefono, u.estado,
+              dn.direccion, dn.ubi_latitud, dn.ubi_longitud
+         FROM usuario u
+         LEFT JOIN donante dn ON dn.id_usuario = u.id_usuario
         WHERE u.estado <> 'Eliminado'
           AND (u.correo ILIKE $1 OR u.nombre ILIKE $1 OR u.apellido ILIKE $1
                OR (u.nombre || ' ' || u.apellido) ILIKE $1 OR u.telefono = $2)
-        ORDER BY u.nombre, u.apellido
-        LIMIT 10`,
+        ORDER BY (dn.id_usuario IS NOT NULL) DESC, u.nombre, u.apellido
+        LIMIT 12`,
       [like, q]
+    );
+    return r.rows.map((x: Fila) => ({
+      id_usuario: Number(x.id_usuario),
+      nombre: String(x.nombre),
+      apellido: String(x.apellido),
+      correo: String(x.correo),
+      telefono: (x.telefono as string | null) ?? null,
+      estado: String(x.estado),
+      direccion: (x.direccion as string | null) ?? null,
+      ubi_latitud: num(x.ubi_latitud),
+      ubi_longitud: num(x.ubi_longitud),
+    }));
+  },
+
+  async asegurarPerfilDonante(
+    client: Db,
+    idUsuario: number,
+    ubicacion?: { direccion?: string | null; lat?: number | null; lng?: number | null }
+  ): Promise<void> {
+    if (ubicacion && (ubicacion.direccion || ubicacion.lat !== null || ubicacion.lng !== null)) {
+      await client.query(
+        `INSERT INTO donante (id_usuario, direccion, ubi_latitud, ubi_longitud)
+         VALUES ($1, $2, $3, $4)
+         ON CONFLICT (id_usuario) DO UPDATE
+           SET direccion = COALESCE(donante.direccion, EXCLUDED.direccion),
+               ubi_latitud = COALESCE(donante.ubi_latitud, EXCLUDED.ubi_latitud),
+               ubi_longitud = COALESCE(donante.ubi_longitud, EXCLUDED.ubi_longitud)`,
+        [idUsuario, ubicacion.direccion ?? null, ubicacion.lat ?? null, ubicacion.lng ?? null]
+      );
+    } else {
+      await client.query(
+        `INSERT INTO donante (id_usuario) VALUES ($1) ON CONFLICT (id_usuario) DO NOTHING`,
+        [idUsuario]
+      );
+    }
+  },
+
+  async crearDonanteRapido(
+    client: Db,
+    p: {
+      nombre: string;
+      apellido: string;
+      correo: string;
+      telefono: string | null;
+      passwordHash: string;
+      direccion: string | null;
+      ubi_latitud: number | null;
+      ubi_longitud: number | null;
+    }
+  ): Promise<DonanteBusqueda> {
+    const existente = await client.query(
+      `SELECT id_usuario, estado FROM usuario WHERE LOWER(correo) = LOWER($1) LIMIT 1`,
+      [p.correo]
+    );
+    let idUsuario: number;
+    if (existente.rowCount && existente.rows[0].estado !== 'Eliminado') {
+      idUsuario = Number(existente.rows[0].id_usuario);
+    } else {
+      const ins = await client.query(
+        `INSERT INTO usuario (nombre, apellido, correo, telefono, password, estado)
+         VALUES ($1, $2, $3, $4, $5, 'Activo')
+         RETURNING id_usuario`,
+        [p.nombre, p.apellido, p.correo, p.telefono, p.passwordHash]
+      );
+      idUsuario = Number(ins.rows[0].id_usuario);
+    }
+    await this.asegurarPerfilDonante(client, idUsuario, {
+      direccion: p.direccion,
+      lat: p.ubi_latitud,
+      lng: p.ubi_longitud,
+    });
+    const don = await this.obtenerDonante(idUsuario, client);
+    return don!;
+  },
+
+  async listarVoluntariosRecojo(): Promise<VoluntarioRecojo[]> {
+    const r = await pool.query(
+      `SELECT u.id_usuario, u.nombre, u.apellido, u.correo, u.telefono, v.disponibilidad
+         FROM voluntario v
+         JOIN usuario u ON u.id_usuario = v.id_usuario
+        WHERE u.estado = 'Activo' AND v.estado = 'Aprobado'
+        ORDER BY u.nombre, u.apellido`
     );
     return r.rows;
   },
@@ -328,7 +538,199 @@ export const donacionRepository = {
     return r.rows.map((x: { correo: string }) => x.correo);
   },
 
-  // ========================= Consultas de donaciones =====================
+  async saldoEconomicoDisponibleBOB(client?: Db): Promise<number> {
+    const r = await db(client).query(`
+      SELECT
+        COALESCE((
+          SELECT SUM(d.cantidad_recibida)
+            FROM donacion d
+            JOIN detalle_economico de ON de.id_donacion = d.id_donacion
+           WHERE d.tipo_donacion = 'ECONOMICO'
+             AND d.estado <> 'ANULADA'
+             AND TRIM(de.moneda_codigo) = 'BOB'
+        ), 0)
+        - COALESCE((
+          SELECT SUM(a.cantidad)
+            FROM asignacion_donacion a
+            JOIN donacion d ON d.id_donacion = a.donacion_id
+            JOIN detalle_economico de ON de.id_donacion = d.id_donacion
+           WHERE a.estado = 'ACTIVA'
+             AND d.tipo_donacion = 'ECONOMICO'
+             AND TRIM(de.moneda_codigo) = 'BOB'
+        ), 0)
+        - COALESCE((
+          SELECT SUM(g.monto_bob) FROM donacion_gasto_recojo g
+        ), 0) AS disponible
+    `);
+    return numReq(r.rows[0]?.disponible);
+  },
+
+  async insertarRecojo(client: Db, idDonacion: number, r: RecojoInputNormalizado): Promise<number> {
+    const marcarFecha = r.estado_recojo === 'RECOGIDA' || r.estado_recojo === 'ENTREGADA_ALMACEN';
+    const res = await client.query(
+      `INSERT INTO donacion_recojo (
+         id_donacion, voluntario_usuario_id, direccion_recojo, latitud, longitud,
+         descripcion_carga, tamano_carga, tipo_transporte, costo_transporte_bob,
+         financiado_por, estado_recojo, fecha_recojo, observaciones
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,${marcarFecha ? AHORA : 'NULL'},$12)
+       RETURNING id_recojo`,
+      [
+        idDonacion,
+        r.voluntario_usuario_id,
+        r.direccion_recojo,
+        r.latitud,
+        r.longitud,
+        r.descripcion_carga,
+        r.tamano_carga,
+        r.tipo_transporte,
+        r.costo_transporte_bob,
+        r.financiado_por,
+        r.estado_recojo,
+        r.observaciones,
+      ]
+    );
+    return Number(res.rows[0].id_recojo);
+  },
+
+  async insertarGastoRecojo(
+    client: Db,
+    p: { id_recojo: number; id_donacion: number; voluntario_usuario_id: number | null; monto_bob: number; descripcion: string; usuario_id: number }
+  ): Promise<number> {
+    const res = await client.query(
+      `INSERT INTO donacion_gasto_recojo
+         (id_recojo, id_donacion, voluntario_usuario_id, monto_bob, descripcion, registrado_por_usuario_id)
+       VALUES ($1,$2,$3,$4,$5,$6)
+       RETURNING id_gasto`,
+      [p.id_recojo, p.id_donacion, p.voluntario_usuario_id, p.monto_bob, p.descripcion, p.usuario_id]
+    );
+    return Number(res.rows[0].id_gasto);
+  },
+
+  async obtenerRecojoPorDonacion(idDonacion: number, client?: Db): Promise<RecojoDetalle | null> {
+    const r = await db(client).query(
+      `SELECT rec.id_recojo, rec.id_donacion, d.codigo AS donacion_codigo,
+              rec.voluntario_usuario_id,
+              (uv.nombre || ' ' || uv.apellido) AS voluntario_nombre,
+              rec.direccion_recojo, rec.latitud, rec.longitud,
+              rec.descripcion_carga, rec.tamano_carga, rec.tipo_transporte,
+              rec.costo_transporte_bob, rec.financiado_por, rec.estado_recojo,
+              ${TS('rec.fecha_recojo')} AS fecha_recojo, rec.observaciones,
+              CASE WHEN d.es_anonima THEN 'Donante Anónimo' ELSE (ud.nombre || ' ' || ud.apellido) END AS donante_nombre,
+              d.tipo_donacion
+         FROM donacion_recojo rec
+         JOIN donacion d ON d.id_donacion = rec.id_donacion
+         LEFT JOIN usuario uv ON uv.id_usuario = rec.voluntario_usuario_id
+         LEFT JOIN usuario ud ON ud.id_usuario = d.donante_usuario_id
+        WHERE rec.id_donacion = $1`,
+      [idDonacion]
+    );
+    return r.rows[0] ? mapearRecojo(r.rows[0] as Fila) : null;
+  },
+
+  async existeGastoPorRecojo(client: Db, idRecojo: number): Promise<boolean> {
+    const r = await client.query(`SELECT 1 FROM donacion_gasto_recojo WHERE id_recojo = $1`, [idRecojo]);
+    return r.rowCount === 1;
+  },
+
+  async actualizarRecojoEstado(
+    client: Db,
+    idDonacion: number,
+    p: {
+      estado_recojo: EstadoRecojo;
+      voluntario_usuario_id?: number | null;
+      tipo_transporte?: string | null;
+      costo_transporte_bob?: number | null;
+      financiado_por?: string | null;
+      observaciones?: string | null;
+    }
+  ): Promise<RecojoDetalle | null> {
+    const marcarFecha = p.estado_recojo === 'RECOGIDA' || p.estado_recojo === 'ENTREGADA_ALMACEN';
+    await client.query(
+      `UPDATE donacion_recojo
+          SET estado_recojo = $2,
+              voluntario_usuario_id = COALESCE($3, voluntario_usuario_id),
+              tipo_transporte = COALESCE($4, tipo_transporte),
+              costo_transporte_bob = COALESCE($5, costo_transporte_bob),
+              financiado_por = COALESCE($6, financiado_por),
+              observaciones = COALESCE($7, observaciones),
+              fecha_recojo = ${marcarFecha ? `COALESCE(fecha_recojo, ${AHORA})` : 'fecha_recojo'}
+        WHERE id_donacion = $1`,
+      [
+        idDonacion,
+        p.estado_recojo,
+        p.voluntario_usuario_id ?? null,
+        p.tipo_transporte ?? null,
+        p.costo_transporte_bob ?? null,
+        p.financiado_por ?? null,
+        p.observaciones ?? null,
+      ]
+    );
+    return this.obtenerRecojoPorDonacion(idDonacion, client);
+  },
+
+  async listarRecojosMapa(actor: ActorDonacion): Promise<RecojoDetalle[]> {
+    const roles = actor.roles?.length ? actor.roles : [actor.rol];
+    const esAdmin = roles.includes('Administrador');
+    const params: unknown[] = [];
+    let filtro = `WHERE d.estado <> 'ANULADA'`;
+    if (!esAdmin) {
+      params.push(actor.id_usuario);
+      filtro += ` AND (rec.voluntario_usuario_id = $1 OR rec.voluntario_usuario_id IS NULL OR d.voluntario_usuario_id = $1 OR d.registrado_por_usuario_id = $1)`;
+    }
+    const r = await pool.query(
+      `SELECT rec.id_recojo, rec.id_donacion, d.codigo AS donacion_codigo,
+              rec.voluntario_usuario_id,
+              (uv.nombre || ' ' || uv.apellido) AS voluntario_nombre,
+              rec.direccion_recojo, rec.latitud, rec.longitud,
+              rec.descripcion_carga, rec.tamano_carga, rec.tipo_transporte,
+              rec.costo_transporte_bob, rec.financiado_por, rec.estado_recojo,
+              ${TS('rec.fecha_recojo')} AS fecha_recojo, rec.observaciones,
+              CASE WHEN d.es_anonima THEN 'Donante Anónimo' ELSE (ud.nombre || ' ' || ud.apellido) END AS donante_nombre,
+              d.tipo_donacion
+         FROM donacion_recojo rec
+         JOIN donacion d ON d.id_donacion = rec.id_donacion
+         LEFT JOIN usuario uv ON uv.id_usuario = rec.voluntario_usuario_id
+         LEFT JOIN usuario ud ON ud.id_usuario = d.donante_usuario_id
+         ${filtro}
+        ORDER BY rec.id_recojo DESC
+        LIMIT 200`,
+      params
+    );
+    return r.rows.map((x: Fila) => mapearRecojo(x));
+  },
+
+  async listarGastosRecojo(desde?: string, hasta?: string): Promise<GastoRecojoItem[]> {
+    const params: unknown[] = [];
+    const cond: string[] = [];
+    if (desde) { params.push(desde); cond.push(`g.fecha_gasto >= $${params.length}::date`); }
+    if (hasta) { params.push(hasta); cond.push(`g.fecha_gasto < ($${params.length}::date + INTERVAL '1 day')`); }
+    const where = cond.length ? `WHERE ${cond.join(' AND ')}` : '';
+    const r = await pool.query(
+      `SELECT g.id_gasto, g.id_recojo, g.id_donacion, d.codigo AS donacion_codigo,
+              g.voluntario_usuario_id,
+              (uv.nombre || ' ' || uv.apellido) AS voluntario_nombre,
+              g.monto_bob, g.descripcion, ${TS('g.fecha_gasto')} AS fecha_gasto
+         FROM donacion_gasto_recojo g
+         JOIN donacion d ON d.id_donacion = g.id_donacion
+         LEFT JOIN usuario uv ON uv.id_usuario = g.voluntario_usuario_id
+         ${where}
+        ORDER BY g.fecha_gasto DESC, g.id_gasto DESC
+        LIMIT 500`,
+      params
+    );
+    return r.rows.map((x: Fila) => ({
+      id_gasto: Number(x.id_gasto),
+      id_recojo: Number(x.id_recojo),
+      id_donacion: Number(x.id_donacion),
+      donacion_codigo: String(x.donacion_codigo),
+      voluntario_usuario_id: num(x.voluntario_usuario_id),
+      voluntario_nombre: (x.voluntario_nombre as string | null) ?? null,
+      monto_bob: numReq(x.monto_bob),
+      descripcion: String(x.descripcion),
+      fecha_gasto: String(x.fecha_gasto),
+    }));
+  },
+
   async listar(
     actor: ActorDonacion,
     filtros: FiltrosDonacion,
@@ -355,9 +757,8 @@ export const donacionRepository = {
     };
   },
 
-  /** Detalle con alcance por rol: si el actor no lo puede ver, devuelve null (404). */
   async obtenerDetalle(actor: ActorDonacion, id: number): Promise<DonacionDetalle | null> {
-    const alcance = condicionAlcance(actor.rol);
+    const alcance = condicionAlcance(actor);
     const r = await pool.query(
       `SELECT ${COLS_DETALLE}
          ${FROM_DETALLE}
@@ -366,17 +767,20 @@ export const donacionRepository = {
     );
     if (r.rowCount === 0) return null;
     const f = r.rows[0] as Fila;
+    const roles = actor.roles?.length ? actor.roles : [actor.rol];
+    const soloBenef = roles.includes('Beneficiario') && !roles.includes('Administrador') && !roles.includes('Voluntario') && Number(f.donante_usuario_id) !== actor.id_usuario;
 
-    const [asig, comp] = await Promise.all([
-      this.asignacionesDeDonacion(id, actor.rol === 'Beneficiario' ? actor.id_usuario : undefined),
+    const [asig, comp, recojo] = await Promise.all([
+      this.asignacionesDeDonacion(id, soloBenef ? actor.id_usuario : undefined),
       this.comprobanteDeDonacion(id),
+      this.obtenerRecojoPorDonacion(id),
     ]);
 
     return {
       ...mapearLista(f),
       registrado_por_usuario_id: num(f.registrado_por_usuario_id),
       registrado_por_nombre: (f.registrado_por_nombre as string | null) ?? null,
-      voluntario_nombre: (f.voluntario_nombre as string | null) ?? null,
+      voluntario_nombre: (f.voluntario_nombre_det as string | null) ?? null,
       motivo_anulacion: (f.motivo_anulacion as string | null) ?? null,
       fecha_anulacion: (f.fecha_anulacion as string | null) ?? null,
       categoria_id: num(f.categoria_id),
@@ -389,6 +793,7 @@ export const donacionRepository = {
       moneda_codigo: ((f.moneda_codigo as string | null)?.trim() as DonacionDetalle['moneda_codigo']) ?? null,
       metodo_pago: (f.metodo_pago as DonacionDetalle['metodo_pago']) ?? null,
       referencia_pago: (f.referencia_pago as string | null) ?? null,
+      recojo,
       asignaciones: asig,
       comprobante: comp,
     };
@@ -399,7 +804,7 @@ export const donacionRepository = {
     let extra = '';
     if (soloBeneficiarioId) {
       params.push(soloBeneficiarioId);
-      extra = 'AND a.beneficiario_usuario_id = $2 AND a.estado = \'ACTIVA\'';
+      extra = "AND a.beneficiario_usuario_id = $2 AND a.estado = 'ACTIVA'";
     }
     const r = await pool.query(
       `${SELECT_ASIGNACION} WHERE a.donacion_id = $1 ${extra}
@@ -439,7 +844,6 @@ export const donacionRepository = {
     return r.rowCount === 1;
   },
 
-  // ========================= Asignaciones (consulta) =====================
   async listarAsignaciones(f: FiltrosAsignacion): Promise<Paginado<AsignacionItem>> {
     const params: unknown[] = [];
     const cond: string[] = [];
@@ -471,7 +875,6 @@ export const donacionRepository = {
     };
   },
 
-  // ========================= Escrituras (siempre con client) =============
   async bloquearDonacion(
     client: Db,
     id: number
@@ -483,11 +886,13 @@ export const donacionRepository = {
     cantidad_recibida: number;
     version: number;
     tipo_donacion: TipoDonacion;
-    donante_usuario_id: number;
+    donante_usuario_id: number | null;
+    es_anonima: boolean;
     campana_id: number | null;
   } | null> {
     const r = await client.query(
-      `SELECT id_donacion, codigo, estado, cantidad, cantidad_recibida, version, tipo_donacion, donante_usuario_id, campana_id
+      `SELECT id_donacion, codigo, estado, cantidad, cantidad_recibida, version,
+              tipo_donacion, donante_usuario_id, es_anonima, campana_id
          FROM donacion WHERE id_donacion = $1 FOR UPDATE`,
       [id]
     );
@@ -501,7 +906,8 @@ export const donacionRepository = {
       cantidad_recibida: numReq(f.cantidad_recibida),
       version: Number(f.version),
       tipo_donacion: f.tipo_donacion as TipoDonacion,
-      donante_usuario_id: Number(f.donante_usuario_id),
+      donante_usuario_id: num(f.donante_usuario_id),
+      es_anonima: Boolean(f.es_anonima),
       campana_id: num(f.campana_id),
     };
   },
@@ -514,7 +920,7 @@ export const donacionRepository = {
       `INSERT INTO donacion_recepciones
         (donacion_id, tipo_recepcion, cantidad_declarada, cantidad_aceptada, metodo_pago, referencia, recibido_por_usuario_id, estado, observaciones, motivo_rechazo)
        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id_recepcion`,
-      [p.donacion_id,p.tipo_recepcion,p.cantidad_declarada,p.cantidad_aceptada,p.metodo_pago,p.referencia,p.usuario_id,p.estado,p.observaciones,p.motivo_rechazo]
+      [p.donacion_id, p.tipo_recepcion, p.cantidad_declarada, p.cantidad_aceptada, p.metodo_pago, p.referencia, p.usuario_id, p.estado, p.observaciones, p.motivo_rechazo]
     );
     return Number(r.rows[0].id_recepcion);
   },
@@ -543,7 +949,6 @@ export const donacionRepository = {
     return r.rows[0]?.v ?? null;
   },
 
-  /** ¿La unidad de la donación admite decimales? (económicas: siempre sí). */
   async permiteDecimales(client: Db, donacionId: number): Promise<boolean> {
     const r = await client.query(
       `SELECT COALESCE(um.permite_decimales, TRUE) AS ok
@@ -560,7 +965,7 @@ export const donacionRepository = {
   async insertarDonacion(
     client: Db,
     p: {
-      donante_usuario_id: number;
+      donante_usuario_id: number | null;
       registrado_por_usuario_id: number;
       voluntario_usuario_id: number | null;
       modalidad: Modalidad;
@@ -570,10 +975,10 @@ export const donacionRepository = {
     const r = await client.query(
       `INSERT INTO donacion
          (codigo, donante_usuario_id, registrado_por_usuario_id, voluntario_usuario_id,
-          tipo_donacion, modalidad, cantidad, descripcion, campana_id)
+          tipo_donacion, modalidad, es_anonima, cantidad, descripcion, campana_id)
        VALUES (
          'DON-' || to_char(${AHORA}, 'YYYY') || '-' || lpad(nextval('donacion_codigo_seq')::text, 6, '0'),
-         $1, $2, $3, $4, $5, $6, $7, $8)
+         $1, $2, $3, $4, $5, $6, $7, $8, $9)
        RETURNING id_donacion, codigo`,
       [
         p.donante_usuario_id,
@@ -581,6 +986,7 @@ export const donacionRepository = {
         p.voluntario_usuario_id,
         p.datos.tipo_donacion,
         p.modalidad,
+        p.datos.es_anonima,
         p.datos.cantidad,
         p.datos.descripcion,
         p.datos.campana_id,
@@ -670,11 +1076,7 @@ export const donacionRepository = {
     );
   },
 
-  async insertarComprobante(
-    client: Db,
-    donacionId: number,
-    emisorId: number
-  ): Promise<ComprobanteItem> {
+  async insertarComprobante(client: Db, donacionId: number, emisorId: number): Promise<ComprobanteItem> {
     const r = await client.query(
       `INSERT INTO comprobante_donacion (donacion_id, numero_comprobante, emitido_por_usuario_id)
        VALUES ($1,
@@ -687,9 +1089,7 @@ export const donacionRepository = {
   },
 
   async anularComprobantes(client: Db, donacionId: number): Promise<void> {
-    await client.query(`UPDATE comprobante_donacion SET estado = 'ANULADO' WHERE donacion_id = $1`, [
-      donacionId,
-    ]);
+    await client.query(`UPDATE comprobante_donacion SET estado = 'ANULADO' WHERE donacion_id = $1`, [donacionId]);
   },
 
   async insertarAsignacion(
@@ -707,36 +1107,20 @@ export const donacionRepository = {
       `INSERT INTO asignacion_donacion
          (donacion_id, beneficiario_usuario_id, solicitud_ayuda_id, cantidad, administrador_usuario_id, observaciones)
        VALUES ($1, $2, $3, $4, $5, $6) RETURNING id_asignacion`,
-      [
-        p.donacion_id,
-        p.beneficiario_usuario_id,
-        p.solicitud_ayuda_id,
-        p.cantidad,
-        p.administrador_usuario_id,
-        p.observaciones,
-      ]
+      [p.donacion_id, p.beneficiario_usuario_id, p.solicitud_ayuda_id, p.cantidad, p.administrador_usuario_id, p.observaciones]
     );
     return Number(r.rows[0].id_asignacion);
   },
 
-  /** Devuelve el id de la donación dueña de la asignación (sin bloquear). */
   async donacionDeAsignacion(client: Db, idAsignacion: number): Promise<number | null> {
-    const r = await client.query(`SELECT donacion_id FROM asignacion_donacion WHERE id_asignacion = $1`, [
-      idAsignacion,
-    ]);
+    const r = await client.query(`SELECT donacion_id FROM asignacion_donacion WHERE id_asignacion = $1`, [idAsignacion]);
     return r.rows[0] ? Number(r.rows[0].donacion_id) : null;
   },
 
   async bloquearAsignacion(
     client: Db,
     idAsignacion: number
-  ): Promise<{
-    id_asignacion: number;
-    donacion_id: number;
-    beneficiario_usuario_id: number;
-    cantidad: number;
-    estado: 'ACTIVA' | 'CANCELADA';
-  } | null> {
+  ): Promise<{ id_asignacion: number; donacion_id: number; beneficiario_usuario_id: number; cantidad: number; estado: 'ACTIVA' | 'CANCELADA' } | null> {
     const r = await client.query(
       `SELECT id_asignacion, donacion_id, beneficiario_usuario_id, cantidad, estado
          FROM asignacion_donacion WHERE id_asignacion = $1 FOR UPDATE`,
@@ -753,7 +1137,6 @@ export const donacionRepository = {
     };
   },
 
-  // ========================= Entregas a beneficiarios ====================
   async listarEntregasPendientes(): Promise<EntregaPendienteItem[]> {
     const r = await pool.query(`
       SELECT
@@ -774,13 +1157,11 @@ export const donacionRepository = {
       JOIN usuario u ON u.id_usuario = a.beneficiario_usuario_id
       LEFT JOIN detalle_alimento da ON da.id_donacion = d.id_donacion
       LEFT JOIN detalle_material dm ON dm.id_donacion = d.id_donacion
-      LEFT JOIN unidad_medida um
-        ON um.id_unidad = COALESCE(da.unidad_medida_id, dm.unidad_medida_id)
+      LEFT JOIN unidad_medida um ON um.id_unidad = COALESCE(da.unidad_medida_id, dm.unidad_medida_id)
       LEFT JOIN LATERAL (
         SELECT SUM(x.cantidad) AS entregada
           FROM inventario_destino x
-         WHERE x.id_asignacion = a.id_asignacion
-           AND x.estado = 'REGISTRADA'
+         WHERE x.id_asignacion = a.id_asignacion AND x.estado = 'REGISTRADA'
       ) e ON TRUE
       LEFT JOIN LATERAL (
         SELECT SUM(inv.cantidad_disponible) AS disponible
@@ -809,17 +1190,7 @@ export const donacionRepository = {
     }));
   },
 
-  async listarHistorialEntregas(): Promise<Array<{
-    id_entrega: number;
-    fecha_entrega: string;
-    beneficiario_nombre: string;
-    lugar_entrega: string;
-    responsable_nombre: string;
-    productos: string;
-    cantidad_total: number;
-    estado: string;
-    observaciones: string | null;
-  }>> {
+  async listarHistorialEntregas() {
     const r = await pool.query(`
       SELECT e.id_entrega,
              ${TS('e.fecha_entrega')} AS fecha_entrega,
@@ -868,58 +1239,35 @@ export const donacionRepository = {
 
   async registrarEntrega(
     client: Db,
-    p: {
-      id_asignacion: number;
-      cantidad: number;
-      lugar_entrega: string;
-      observaciones: string | null;
-      usuario_id: number;
-    }
+    p: { id_asignacion: number; cantidad: number; lugar_entrega: string; observaciones: string | null; usuario_id: number }
   ): Promise<number> {
     const asignacion = await client.query(
-      `SELECT a.id_asignacion, a.donacion_id, a.cantidad, a.estado,
-              d.tipo_donacion
-         FROM asignacion_donacion a
-         JOIN donacion d ON d.id_donacion = a.donacion_id
-        WHERE a.id_asignacion = $1
-        FOR UPDATE OF a, d`,
+      `SELECT a.id_asignacion, a.donacion_id, a.cantidad, a.estado, d.tipo_donacion
+         FROM asignacion_donacion a JOIN donacion d ON d.id_donacion = a.donacion_id
+        WHERE a.id_asignacion = $1 FOR UPDATE OF a, d`,
       [p.id_asignacion]
     );
     if (!asignacion.rowCount) throw new Error('La asignación no existe.');
     const a = asignacion.rows[0];
-
     if (a.estado !== 'ACTIVA') throw new Error('La asignación no está activa.');
-    if (!['ALIMENTO', 'MATERIAL'].includes(String(a.tipo_donacion))) {
-      throw new Error('Solo se pueden entregar bienes físicos.');
-    }
+    if (!['ALIMENTO', 'MATERIAL'].includes(String(a.tipo_donacion))) throw new Error('Solo se pueden entregar bienes físicos.');
 
     const yaEntregada = await this.cantidadEntregadaAsignacion(client, p.id_asignacion);
     const pendiente = Math.round((Number(a.cantidad) - yaEntregada) * 100) / 100;
-    if (p.cantidad > pendiente + 0.00001) {
-      throw new Error(`La cantidad supera lo pendiente de entregar (${pendiente}).`);
-    }
+    if (p.cantidad > pendiente + 0.00001) throw new Error(`La cantidad supera lo pendiente de entregar (${pendiente}).`);
 
     const partidas = await client.query(
       `SELECT id_inventario, id_donacion, cantidad_disponible
-         FROM inventario
-        WHERE id_donacion = $1 AND cantidad_disponible > 0
-        ORDER BY fecha_ingreso ASC, id_inventario ASC
-        FOR UPDATE`,
+         FROM inventario WHERE id_donacion = $1 AND cantidad_disponible > 0
+        ORDER BY fecha_ingreso ASC, id_inventario ASC FOR UPDATE`,
       [a.donacion_id]
     );
-    const disponible = partidas.rows.reduce(
-      (total: number, x: Fila) => total + numReq(x.cantidad_disponible),
-      0
-    );
-    if (p.cantidad > disponible + 0.00001) {
-      throw new Error(`Inventario insuficiente. Disponible: ${disponible}.`);
-    }
+    const disponible = partidas.rows.reduce((total: number, x: Fila) => total + numReq(x.cantidad_disponible), 0);
+    if (p.cantidad > disponible + 0.00001) throw new Error(`Inventario insuficiente. Disponible: ${disponible}.`);
 
     const cabecera = await client.query(
-      `INSERT INTO entrega_donacion
-         (lugar_entrega, responsable_usuario_id, observaciones)
-       VALUES ($1, $2, $3)
-       RETURNING id_entrega`,
+      `INSERT INTO entrega_donacion (lugar_entrega, responsable_usuario_id, observaciones)
+       VALUES ($1, $2, $3) RETURNING id_entrega`,
       [p.lugar_entrega, p.usuario_id, p.observaciones]
     );
     const idEntrega = Number(cabecera.rows[0].id_entrega);
@@ -930,11 +1278,9 @@ export const donacionRepository = {
       const cantidad = Math.min(restante, numReq(partida.cantidad_disponible));
       await client.query(
         `INSERT INTO inventario_destino
-           (id_inventario, id_donacion, campana_id, solicitud_ayuda_id,
-            id_asignacion, id_entrega, cantidad, registrado_por_usuario_id, observaciones)
+           (id_inventario, id_donacion, campana_id, solicitud_ayuda_id, id_asignacion, id_entrega, cantidad, registrado_por_usuario_id, observaciones)
          VALUES ($1, $2, NULL, NULL, $3, $4, $5, $6, $7)`,
-        [partida.id_inventario, partida.id_donacion, p.id_asignacion,
-         idEntrega, cantidad, p.usuario_id, p.observaciones]
+        [partida.id_inventario, partida.id_donacion, p.id_asignacion, idEntrega, cantidad, p.usuario_id, p.observaciones]
       );
       restante = Math.round((restante - cantidad) * 100) / 100;
     }
@@ -945,12 +1291,7 @@ export const donacionRepository = {
       entidad_id: idEntrega,
       usuario_id: p.usuario_id,
       accion: 'REGISTRAR_ENTREGA',
-      datos_nuevos: {
-        id_entrega: idEntrega,
-        id_asignacion: p.id_asignacion,
-        cantidad: p.cantidad,
-        lugar_entrega: p.lugar_entrega,
-      },
+      datos_nuevos: { id_entrega: idEntrega, id_asignacion: p.id_asignacion, cantidad: p.cantidad, lugar_entrega: p.lugar_entrega },
     });
 
     return idEntrega;
@@ -966,7 +1307,6 @@ export const donacionRepository = {
     );
   },
 
-  /** Foto completa (donación + detalle) para la bitácora. Sin datos personales. */
   async snapshot(client: Db, donacionId: number): Promise<Record<string, unknown> | null> {
     const r = await client.query(
       `SELECT to_jsonb(d) || COALESCE(to_jsonb(da), '{}'::jsonb)
@@ -984,27 +1324,14 @@ export const donacionRepository = {
 
   async registrarAuditoria(
     client: Db,
-    p: {
-      donacion_id: number;
-      entidad_tipo: string;
-      entidad_id: number;
-      usuario_id: number;
-      accion: string;
-      datos_anteriores?: unknown;
-      datos_nuevos?: unknown;
-      motivo?: string | null;
-    }
+    p: { donacion_id: number; entidad_tipo: string; entidad_id: number; usuario_id: number; accion: string; datos_anteriores?: unknown; datos_nuevos?: unknown; motivo?: string | null }
   ): Promise<void> {
     await client.query(
       `INSERT INTO auditoria_donacion
          (donacion_id, entidad_tipo, entidad_id, usuario_id, accion, datos_anteriores, datos_nuevos, motivo)
        VALUES ($1, $2, $3, $4, $5, $6::jsonb, $7::jsonb, $8)`,
       [
-        p.donacion_id,
-        p.entidad_tipo,
-        p.entidad_id,
-        p.usuario_id,
-        p.accion,
+        p.donacion_id, p.entidad_tipo, p.entidad_id, p.usuario_id, p.accion,
         p.datos_anteriores === undefined ? null : JSON.stringify(p.datos_anteriores),
         p.datos_nuevos === undefined ? null : JSON.stringify(p.datos_nuevos),
         p.motivo ?? null,
@@ -1013,57 +1340,77 @@ export const donacionRepository = {
   },
 
   async insertarFoto(p: { id_donacion: number; nombre_original: string; clave_almacenamiento: string; mime_type: string; tamanio_bytes: number; usuario_id: number }) {
-    const r = await pool.query(`INSERT INTO donacion_fotos
-      (id_donacion,nombre_original,clave_almacenamiento,mime_type,tamanio_bytes,subido_por_usuario_id)
-      VALUES ($1,$2,$3,$4,$5,$6) RETURNING id_foto,nombre_original,mime_type,tamanio_bytes`,
-      [p.id_donacion,p.nombre_original,p.clave_almacenamiento,p.mime_type,p.tamanio_bytes,p.usuario_id]);
+    const r = await pool.query(
+      `INSERT INTO donacion_fotos
+         (id_donacion, nombre_original, clave_almacenamiento, mime_type, tamanio_bytes, subido_por_usuario_id)
+       VALUES ($1,$2,$3,$4,$5,$6) RETURNING id_foto, nombre_original, mime_type, tamanio_bytes`,
+      [p.id_donacion, p.nombre_original, p.clave_almacenamiento, p.mime_type, p.tamanio_bytes, p.usuario_id]
+    );
     return r.rows[0];
   },
 
   async listarFotos(idDonacion: number) {
-    const r = await pool.query(`SELECT id_foto,nombre_original,mime_type,tamanio_bytes,
-      to_char(fecha_subida,'YYYY-MM-DD"T"HH24:MI:SS') AS fecha_subida
-      FROM donacion_fotos WHERE id_donacion=$1 ORDER BY fecha_subida`, [idDonacion]);
+    const r = await pool.query(
+      `SELECT id_foto, nombre_original, mime_type, tamanio_bytes,
+              to_char(fecha_subida,'YYYY-MM-DD"T"HH24:MI:SS') AS fecha_subida
+         FROM donacion_fotos WHERE id_donacion=$1 ORDER BY fecha_subida`,
+      [idDonacion]
+    );
     return r.rows;
   },
 
   async obtenerFoto(idDonacion: number, idFoto: number) {
-    const r = await pool.query(`SELECT clave_almacenamiento,nombre_original,mime_type
-      FROM donacion_fotos WHERE id_donacion=$1 AND id_foto=$2`, [idDonacion,idFoto]);
+    const r = await pool.query(
+      `SELECT clave_almacenamiento, nombre_original, mime_type
+         FROM donacion_fotos WHERE id_donacion=$1 AND id_foto=$2`,
+      [idDonacion, idFoto]
+    );
     return r.rows[0] ?? null;
   },
 
-  /** Existencias físicas aceptadas en el almacén central de la asociación. */
   async listarInventario() {
     const r = await pool.query(`
       SELECT i.id_inventario, i.id_donacion, d.codigo AS donacion_codigo,
              i.id_recepcion, i.tipo_item, i.nombre_item,
              i.cantidad_ingresada, i.cantidad_disponible,
              COALESCE(um.codigo, '') AS unidad,
-             i.ubicacion, i.estado,
+             i.ubicacion, i.id_estante, i.posicion_detalle,
+             e.codigo AS estante_codigo, e.nombre AS estante_nombre,
+             e.pasillo AS estante_pasillo, e.nivel AS estante_nivel,
+             i.estado,
              to_char(i.fecha_ingreso, 'YYYY-MM-DD"T"HH24:MI:SS') AS fecha_ingreso,
              COALESCE((SELECT SUM(x.cantidad) FROM inventario_destino x
                         WHERE x.id_inventario = i.id_inventario AND x.estado = 'REGISTRADA'), 0) AS destinado
         FROM inventario i
         JOIN donacion d ON d.id_donacion = i.id_donacion
         LEFT JOIN unidad_medida um ON um.id_unidad = i.unidad_medida_id
+        LEFT JOIN almacen_estante e ON e.id_estante = i.id_estante
        ORDER BY i.fecha_ingreso DESC, i.id_inventario DESC
     `);
     return r.rows.map((x: Fila) => ({
-      id_inventario: Number(x.id_inventario), id_donacion: Number(x.id_donacion),
-      donacion_codigo: String(x.donacion_codigo), id_recepcion: Number(x.id_recepcion),
-      tipo_item: String(x.tipo_item), nombre_item: (x.nombre_item as string | null) ?? null,
-      cantidad_ingresada: numReq(x.cantidad_ingresada), cantidad_disponible: numReq(x.cantidad_disponible),
-      unidad: String(x.unidad ?? ''), ubicacion: String(x.ubicacion), estado: String(x.estado),
-      fecha_ingreso: String(x.fecha_ingreso), destinado: numReq(x.destinado),
+      id_inventario: Number(x.id_inventario),
+      id_donacion: Number(x.id_donacion),
+      donacion_codigo: String(x.donacion_codigo),
+      id_recepcion: Number(x.id_recepcion),
+      tipo_item: String(x.tipo_item),
+      nombre_item: (x.nombre_item as string | null) ?? null,
+      cantidad_ingresada: numReq(x.cantidad_ingresada),
+      cantidad_disponible: numReq(x.cantidad_disponible),
+      unidad: String(x.unidad ?? ''),
+      ubicacion: String(x.ubicacion),
+      id_estante: num(x.id_estante),
+      posicion_detalle: (x.posicion_detalle as string | null) ?? null,
+      estante_codigo: (x.estante_codigo as string | null) ?? null,
+      estante_nombre: (x.estante_nombre as string | null) ?? null,
+      estante_pasillo: (x.estante_pasillo as string | null) ?? null,
+      estante_nivel: (x.estante_nivel as string | null) ?? null,
+      estado: String(x.estado),
+      fecha_ingreso: String(x.fecha_ingreso),
+      destinado: numReq(x.destinado),
     }));
   },
-
 };
 
-// ---------------------------------------------------------------------------
-// SELECT de asignaciones (definido al final porque usa TS)
-// ---------------------------------------------------------------------------
 const SELECT_ASIGNACION = `
   SELECT a.id_asignacion, a.donacion_id, d.codigo AS donacion_codigo, d.tipo_donacion,
          COALESCE(um.codigo, de.moneda_codigo) AS unidad,

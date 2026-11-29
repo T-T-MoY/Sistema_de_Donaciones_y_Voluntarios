@@ -1,16 +1,16 @@
 // src/validators/donacionValidator.ts
-// ============================================================================
-// CAPA: Validación de DTO del módulo Gestión de Donaciones.
-// Implementa el caso de uso "Validar datos de donación": recolecta TODOS los
-// errores y los devuelve juntos (el actor los corrige en una sola iteración).
-// ============================================================================
 import { AppError } from '../utils/AppError';
 import {
   ESTADOS_DONACION,
   ESTADOS_MATERIAL,
+  ESTADOS_RECOJO,
+  FINANCIADO_POR,
   METODOS_PAGO,
   MONEDAS,
+  TAMANOS_CARGA,
   TIPOS_DONACION,
+  TIPOS_TRANSPORTE_RECOJO,
+  TRANSPORTES_SIN_COSTO,
 } from '../models/donacionModel';
 import type {
   CatalogosDonacion,
@@ -18,14 +18,18 @@ import type {
   EstadoAsignacion,
   EstadoDonacion,
   EstadoMaterial,
+  EstadoRecojo,
   FiltrosAsignacion,
   FiltrosDonacion,
+  FinanciadoPor,
   MetodoPago,
   Moneda,
+  RecojoInputNormalizado,
+  TamanoCarga,
   TipoDonacion,
+  TipoTransporteRecojo,
 } from '../models/donacionModel';
 
-/** Error de validación con la lista completa de problemas encontrados. */
 export class DonacionValidationError extends AppError {
   public readonly errores: string[];
 
@@ -36,17 +40,12 @@ export class DonacionValidationError extends AppError {
   }
 }
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
 const MAX_IMPORTE = 999_999_999_999.99;
 
-/** Fecha de hoy (YYYY-MM-DD) en la zona horaria de Bolivia. */
 export const fechaHoyBolivia = (): string =>
   new Date().toLocaleDateString('en-CA', { timeZone: 'America/La_Paz' });
 
 const vacio = (v: unknown): boolean => v === undefined || v === null || String(v).trim() === '';
-
 const aTexto = (v: unknown): string => String(v ?? '').trim();
 
 const aNumero = (v: unknown): number | null => {
@@ -69,27 +68,109 @@ export const esFechaISO = (v: unknown): v is string => {
   return f.getUTCFullYear() === a && f.getUTCMonth() === m - 1 && f.getUTCDate() === d;
 };
 
-/** Convierte a número redondeado a 2 decimales (evita ruido de coma flotante). */
 export const redondear2 = (n: number): number => Math.round(n * 100) / 100;
 
-// ---------------------------------------------------------------------------
-// Donación (registrar / modificar)
-// ---------------------------------------------------------------------------
 export interface OpcionesValidacionDonacion {
-  /** Al modificar: tipo fijo de la donación existente (no se puede cambiar). */
   tipoFijo?: TipoDonacion;
-  /** Al modificar: vencimiento actual; si no cambia no se exige que sea futuro. */
   vencimientoPrevio?: string | null;
 }
 
+export const validarRecojo = (
+  raw: Record<string, unknown>,
+  errores: string[]
+): RecojoInputNormalizado => {
+  const direccion = aTexto(raw.direccion_recojo);
+  if (!direccion) errores.push('La dirección de recojo es obligatoria cuando se registra un recojo.');
+  else if (direccion.length > 255) errores.push('La dirección de recojo no puede superar los 255 caracteres.');
+
+  const descCarga = aTexto(raw.descripcion_carga);
+  if (!descCarga) errores.push('Indica qué se recoge (descripción de la carga) para definir el transporte.');
+  else if (descCarga.length > 255) errores.push('La descripción de carga no puede superar los 255 caracteres.');
+
+  const tamanoRaw = aTexto(raw.tamano_carga || 'PEQUENO').toUpperCase();
+  const tamano: TamanoCarga = (TAMANOS_CARGA as readonly string[]).includes(tamanoRaw)
+    ? (tamanoRaw as TamanoCarga)
+    : 'PEQUENO';
+  if (!(TAMANOS_CARGA as readonly string[]).includes(tamanoRaw)) {
+    errores.push('El tamaño o peso de la carga no es válido.');
+  }
+
+  const transpRaw = aTexto(raw.tipo_transporte || 'TRANSPORTE_PROPIO').toUpperCase();
+  const tipoTransporte: TipoTransporteRecojo = (TIPOS_TRANSPORTE_RECOJO as readonly string[]).includes(transpRaw)
+    ? (transpRaw as TipoTransporteRecojo)
+    : 'TRANSPORTE_PROPIO';
+  if (!(TIPOS_TRANSPORTE_RECOJO as readonly string[]).includes(transpRaw)) {
+    errores.push('El medio de transporte seleccionado no es válido.');
+  }
+
+  let volId: number | null = null;
+  if (!vacio(raw.voluntario_usuario_id)) {
+    const v = aEntero(raw.voluntario_usuario_id);
+    if (v === null || v <= 0) errores.push('El voluntario seleccionado para el recojo no es válido.');
+    else volId = v;
+  }
+
+  let lat: number | null = null;
+  let lng: number | null = null;
+  if (!vacio(raw.latitud) || !vacio(raw.longitud)) {
+    lat = aNumero(raw.latitud);
+    lng = aNumero(raw.longitud);
+    if (lat === null || lng === null || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+      errores.push('Las coordenadas del punto de recojo en el mapa no son válidas.');
+    }
+  }
+
+  const sinCosto = TRANSPORTES_SIN_COSTO.includes(tipoTransporte);
+  let costo = 0;
+  let financiado: FinanciadoPor = 'NINGUNO';
+
+  if (!sinCosto) {
+    const c = aNumero(raw.costo_transporte_bob);
+    if (c === null || c < 0) errores.push('El costo de transporte en Bs debe ser un número mayor o igual a 0.');
+    else if (!maximoDosDecimales(c)) errores.push('El costo de transporte admite máximo 2 decimales.');
+    else costo = redondear2(c);
+
+    const finRaw = aTexto(raw.financiado_por || (costo > 0 ? 'ASOCIACION' : 'NINGUNO')).toUpperCase();
+    if (!(FINANCIADO_POR as readonly string[]).includes(finRaw)) {
+      errores.push('Indica quién cubrió el gasto de transporte (Donante o Asociación).');
+    } else {
+      financiado = costo === 0 ? 'NINGUNO' : (finRaw as FinanciadoPor);
+      if (costo > 0 && financiado === 'NINGUNO') {
+        errores.push('Indica si el pasaje fue entregado por el donante o cubierto por la asociación.');
+      }
+    }
+  }
+
+  const estadoRaw = aTexto(raw.estado_recojo || 'PENDIENTE').toUpperCase();
+  const estadoRecojo: EstadoRecojo = (ESTADOS_RECOJO as readonly string[]).includes(estadoRaw)
+    ? (estadoRaw as EstadoRecojo)
+    : 'PENDIENTE';
+
+  const obs = aTexto(raw.observaciones);
+  if (obs.length > 1000) errores.push('Las observaciones del recojo no pueden superar los 1000 caracteres.');
+
+  return {
+    voluntario_usuario_id: volId,
+    direccion_recojo: direccion,
+    latitud: lat,
+    longitud: lng,
+    descripcion_carga: descCarga,
+    tamano_carga: tamano,
+    tipo_transporte: tipoTransporte,
+    costo_transporte_bob: costo,
+    financiado_por: financiado,
+    estado_recojo: estadoRecojo,
+    observaciones: obs || null,
+  };
+};
+
 export const validarDonacion = (
   body: Record<string, unknown>,
-  catalogos: Pick<CatalogosDonacion, 'categorias' | 'unidades'>,
+  catalogos: Pick<CatalogosDonacion, 'categorias' | 'unidades' | 'estantes'>,
   opciones: OpcionesValidacionDonacion = {}
 ): DonacionNormalizada => {
   const errores: string[] = [];
 
-  // --- Tipo -----------------------------------------------------------------
   const tipoRecibido = aTexto(body.tipo_donacion).toUpperCase();
   let tipo: TipoDonacion | null = null;
   if (!tipoRecibido) {
@@ -103,7 +184,6 @@ export const validarDonacion = (
     }
   }
 
-  // --- Campos comunes -------------------------------------------------------
   const descripcion = aTexto(body.descripcion);
   if (descripcion.length > 1000) errores.push('La descripción no puede superar los 1000 caracteres.');
 
@@ -114,7 +194,25 @@ export const validarDonacion = (
     else campana_id = c;
   }
 
-  // --- Unidad (alimento / material) ----------------------------------------
+  const es_anonima = body.es_anonima === true || body.es_anonima === 'true';
+  const ingresar_almacen = body.ingresar_almacen === true || body.ingresar_almacen === 'true';
+
+  let id_estante: number | null = null;
+  if (!vacio(body.id_estante)) {
+    const est = aEntero(body.id_estante);
+    const encontrado = est !== null ? catalogos.estantes.find((x) => x.id_estante === est) : undefined;
+    if (!encontrado) errores.push('El estante seleccionado en el almacén no es válido.');
+    else id_estante = encontrado.id_estante;
+  }
+
+  const posicion_detalle = aTexto(body.posicion_detalle);
+  if (posicion_detalle.length > 80) errores.push('El detalle de posición en almacén no puede superar los 80 caracteres.');
+
+  let recojo: RecojoInputNormalizado | null = null;
+  if (body.recojo && typeof body.recojo === 'object') {
+    recojo = validarRecojo(body.recojo as Record<string, unknown>, errores);
+  }
+
   let unidadPermiteDecimales = false;
   let unidad_medida_id: number | undefined;
   if (tipo === 'ALIMENTO' || tipo === 'MATERIAL') {
@@ -128,10 +226,8 @@ export const validarDonacion = (
     }
   }
 
-  // --- Cantidad -------------------------------------------------------------
   let cantidad = 0;
   if (tipo === 'ECONOMICO') {
-    // En económicas la cantidad es el monto.
     const monto = aNumero(body.monto);
     if (vacio(body.monto)) errores.push('El monto es obligatorio.');
     else if (monto === null) errores.push('El monto debe ser un valor numérico.');
@@ -156,9 +252,13 @@ export const validarDonacion = (
     cantidad,
     descripcion: descripcion || null,
     campana_id,
+    es_anonima,
+    ingresar_almacen,
+    id_estante,
+    posicion_detalle: posicion_detalle || null,
+    recojo,
   };
 
-  // --- Campos propios del tipo ---------------------------------------------
   if (tipo === 'ALIMENTO' || tipo === 'MATERIAL') {
     const tipoCategoria = tipo;
     const cat = aEntero(body.categoria_id);
@@ -227,9 +327,68 @@ export const validarDonacion = (
   return resultado;
 };
 
-// ---------------------------------------------------------------------------
-// Identificadores y textos sueltos
-// ---------------------------------------------------------------------------
+export const validarDonanteRapido = (body: Record<string, unknown>) => {
+  const errores: string[] = [];
+  const nombre = aTexto(body.nombre);
+  const apellido = aTexto(body.apellido);
+  const correo = aTexto(body.correo).toLowerCase();
+  const telefono = aTexto(body.telefono);
+  const direccion = aTexto(body.direccion);
+
+  if (!nombre || nombre.length < 2) errores.push('El nombre del donante es obligatorio (mínimo 2 caracteres).');
+  if (!apellido || apellido.length < 2) errores.push('El apellido del donante es obligatorio (mínimo 2 caracteres).');
+  if (!correo || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(correo)) errores.push('Ingresa un correo electrónico válido.');
+  if (telefono && telefono.length > 20) errores.push('El teléfono no puede superar 20 caracteres.');
+  if (direccion.length > 255) errores.push('La dirección no puede superar 255 caracteres.');
+
+  let lat: number | null = null;
+  let lng: number | null = null;
+  if (!vacio(body.ubi_latitud) || !vacio(body.ubi_longitud)) {
+    lat = aNumero(body.ubi_latitud);
+    lng = aNumero(body.ubi_longitud);
+    if (lat === null || lng === null || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+      errores.push('Las coordenadas de ubicación del donante no son válidas.');
+    }
+  }
+
+  if (errores.length > 0) throw new DonacionValidationError(errores);
+  return {
+    nombre: nombre.slice(0, 100),
+    apellido: apellido.slice(0, 100),
+    correo: correo.slice(0, 150),
+    telefono: telefono || null,
+    direccion: direccion || null,
+    ubi_latitud: lat,
+    ubi_longitud: lng,
+  };
+};
+
+export const validarEstante = (body: Record<string, unknown>) => {
+  const errores: string[] = [];
+  const codigo = aTexto(body.codigo).toUpperCase();
+  const nombre = aTexto(body.nombre);
+  const pasillo = aTexto(body.pasillo);
+  const nivel = aTexto(body.nivel);
+  const tipo = aTexto(body.tipo_permitido || 'TODOS').toUpperCase();
+  const capacidad = aTexto(body.capacidad_ref);
+
+  if (!codigo || codigo.length > 20) errores.push('El código de estante es obligatorio (máximo 20 caracteres).');
+  if (!nombre || nombre.length > 100) errores.push('El nombre del estante es obligatorio (máximo 100 caracteres).');
+  if (!pasillo || pasillo.length > 40) errores.push('El pasillo o zona es obligatorio.');
+  if (!nivel || nivel.length > 30) errores.push('El nivel del estante es obligatorio.');
+  if (!['ALIMENTO', 'MATERIAL', 'TODOS'].includes(tipo)) errores.push('Tipo permitido inválido.');
+
+  if (errores.length > 0) throw new DonacionValidationError(errores);
+  return {
+    codigo,
+    nombre,
+    pasillo,
+    nivel,
+    tipo_permitido: tipo as 'ALIMENTO' | 'MATERIAL' | 'TODOS',
+    capacidad_ref: capacidad ? capacidad.slice(0, 80) : null,
+  };
+};
+
 export const validarIdPositivo = (valor: unknown, nombre: string): number => {
   const n = aEntero(valor);
   if (n === null || n <= 0) throw new AppError(`El identificador de ${nombre} no es válido.`, 400);
@@ -244,9 +403,6 @@ export const validarMotivo = (valor: unknown, etiqueta: string): string => {
   return motivo;
 };
 
-// ---------------------------------------------------------------------------
-// Asignación
-// ---------------------------------------------------------------------------
 export interface AsignacionNormalizada {
   beneficiario_usuario_id: number;
   cantidad: number;
@@ -288,9 +444,6 @@ export const validarAsignacion = (body: Record<string, unknown>): AsignacionNorm
   };
 };
 
-// ---------------------------------------------------------------------------
-// Filtros de consulta (historial / reportes / asignaciones)
-// ---------------------------------------------------------------------------
 export const validarFiltrosDonacion = (query: Record<string, unknown>): FiltrosDonacion => {
   const f: FiltrosDonacion = {};
 
