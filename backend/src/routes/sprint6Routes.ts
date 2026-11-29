@@ -2,6 +2,7 @@ import { Router, Request, Response } from 'express';
 import { pool } from '../config/database';
 import { verificarToken } from '../middlewares/authMiddleware';
 import { enviarCorreo } from '../config/mailer';
+import { ErrorReporte, generarReporte, opcionesReporte } from '../services/reportesService';
 
 const router = Router();
 router.use(verificarToken);
@@ -26,6 +27,18 @@ router.get('/reportes', async (req, res) => {
     const hasta = String(req.query.hasta || '2999-12-31');
     const tipo = String(req.query.tipo || 'donaciones');
     const campanaId = req.query.campanaId ? Number(req.query.campanaId) : null;
+    // Filtros adicionales (todos opcionales y validados contra listas permitidas)
+    const texto = (v: unknown, max = 100) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, max) : null);
+    const enLista = (v: unknown, lista: string[]) => (typeof v === 'string' && lista.includes(v) ? v : null);
+    const entero = (v: unknown) => (v !== undefined && v !== '' && Number.isInteger(Number(v)) && Number(v) > 0 ? Number(v) : null);
+    const fEstado = texto(req.query.estado, 20);
+    const fTipoDonacion = enLista(String(req.query.tipoDonacion || '').toUpperCase(), ['ALIMENTO', 'MATERIAL', 'ECONOMICO']);
+    const fModalidad = enLista(String(req.query.modalidad || '').toUpperCase(), ['ONLINE', 'PRESENCIAL']);
+    const fBusqueda = texto(req.query.busqueda);
+    const fActividad = entero(req.query.actividadId);
+    const fVoluntario = entero(req.query.voluntarioId);
+    const fTipoAyuda = texto(req.query.tipoAyuda, 30);
+    const fPrioridad = enLista(String(req.query.prioridad || ''), ['Baja', 'Media', 'Alta']);
     if (!/^\d{4}-\d{2}-\d{2}$/.test(desde) || !/^\d{4}-\d{2}-\d{2}$/.test(hasta) || desde > hasta) { error(res, 400, 'Rango de fechas inválido.'); return; }
     let result;
     if (tipo === 'donaciones') {
@@ -33,12 +46,20 @@ router.get('/reportes', async (req, res) => {
       const params: unknown[] = [desde, hasta];
       if (!esAdmin(req) && !esCoord(req)) { sql += ' AND d.donante_usuario_id=$3'; params.push(id); }
       if (campanaId) { params.push(campanaId); sql += ` AND d.campana_id=$${params.length}`; }
+      if (fEstado) { params.push(fEstado.toUpperCase()); sql += ` AND d.estado=$${params.length}`; }
+      if (fTipoDonacion) { params.push(fTipoDonacion); sql += ` AND d.tipo_donacion=$${params.length}`; }
+      if (fModalidad) { params.push(fModalidad); sql += ` AND d.modalidad=$${params.length}`; }
+      if (fBusqueda && (esAdmin(req) || esCoord(req))) { params.push(`%${fBusqueda}%`); sql += ` AND (u.nombre || ' ' || u.apellido || ' ' || d.codigo) ILIKE $${params.length}`; }
       sql += ' ORDER BY d.fecha_donacion DESC LIMIT 5000';
       result = await pool.query(sql, params);
     } else if (tipo === 'voluntariado') {
       let sql = `SELECT to_char(a.fecha,'DD/MM/YYYY') AS fecha, p.id_participacion, a.nombre AS actividad, p.estado, p.asistio, p.horas_acreditadas, u.nombre || ' ' || u.apellido AS voluntario FROM participa p JOIN actividad a ON a.id_actividad=p.id_actividad JOIN usuario u ON u.id_usuario=p.id_voluntario WHERE a.fecha BETWEEN $1 AND $2 AND p.estado IN ('Inscrito','Confirmado','Asistio','No_Asistio')`;
       const params: unknown[] = [desde, hasta];
       if (!esAdmin(req) && !esCoord(req)) { sql += ' AND p.id_voluntario=$3'; params.push(id); }
+      else if (fVoluntario) { params.push(fVoluntario); sql += ` AND p.id_voluntario=$${params.length}`; }
+      if (fEstado) { params.push(fEstado); sql += ` AND p.estado=$${params.length}`; }
+      if (fActividad) { params.push(fActividad); sql += ` AND p.id_actividad=$${params.length}`; }
+      if (campanaId) { params.push(campanaId); sql += ` AND EXISTS (SELECT 1 FROM actividad_campana ac WHERE ac.id_actividad=a.id_actividad AND ac.id_campana=$${params.length})`; }
       sql += ' ORDER BY a.fecha DESC LIMIT 5000';
       result = await pool.query(sql, params);
     } else if (tipo === 'campanas') {
@@ -48,12 +69,64 @@ router.get('/reportes', async (req, res) => {
       let sql = `SELECT to_char(s.fecha_solicitud,'DD/MM/YYYY') AS fecha_solicitud,s.id_solicitud,s.tipo_ayuda,s.prioridad,s.estado,s.descripcion FROM solicitud_ayuda s WHERE s.fecha_solicitud BETWEEN $1 AND $2`;
       const params: unknown[] = [desde, hasta];
       if (!esAdmin(req) && !esCoord(req)) { sql += ' AND s.beneficiario_usuario_id=$3'; params.push(id); }
+      if (fEstado) { params.push(fEstado); sql += ` AND s.estado=$${params.length}`; }
+      if (fTipoAyuda) { params.push(fTipoAyuda); sql += ` AND s.tipo_ayuda=$${params.length}`; }
+      if (fPrioridad) { params.push(fPrioridad); sql += ` AND s.prioridad=$${params.length}`; }
       sql += ' ORDER BY s.fecha_solicitud DESC LIMIT 5000';
       result = await pool.query(sql, params);
+    } else if (tipo === 'voluntarios_baja') {
+      if (!esAdmin(req) && !esCoord(req)) { await auditar(id, 'ACCESO_DENEGADO', 'reporte', { tipo }); error(res, 403, 'Este reporte está disponible para Administración y Coordinación.'); return; }
+      result = await pool.query(
+        `SELECT to_char(fecha_baja,'DD/MM/YYYY HH24:MI') AS fecha_baja, id_baja, voluntario, correo, motivo, dado_por_nombre AS dado_de_baja_por,
+                actividades_canceladas, horas_acumuladas, CASE WHEN reactivado_en IS NULL THEN 'Vigente' ELSE 'Reactivado' END AS situacion
+           FROM fn_reporte_voluntarios_baja($1::date,$2::date,$3::int,$4::text,$5::boolean)`,
+        [desde, hasta, entero(req.query.dadoPor), fBusqueda, req.query.soloVigentes === 'true']);
+    } else if (tipo === 'ranking_donantes') {
+      if (!esAdmin(req) && !esCoord(req)) { await auditar(id, 'ACCESO_DENEGADO', 'reporte', { tipo }); error(res, 403, 'Este reporte está disponible para Administración y Coordinación.'); return; }
+      const limite = Math.min(entero(req.query.limite) ?? 10, 100);
+      result = await pool.query(
+        `SELECT posicion, donante, CASE WHEN es_voluntario THEN 'Sí' ELSE 'No' END AS es_voluntario, total_donaciones,
+                donaciones_alimento, donaciones_material, donaciones_economicas, total_economico,
+                to_char(ultima_donacion,'DD/MM/YYYY') AS ultima_donacion, donaciones_gestionadas_como_voluntario
+           FROM fn_ranking_donantes($1::date,$2::date,$3::boolean,$4::int,$5::varchar,$6::int)`,
+        [desde, hasta, req.query.soloVoluntarios !== 'false', campanaId, fTipoDonacion, limite]);
+    } else if (tipo === 'ranking_voluntarios') {
+      if (!esAdmin(req) && !esCoord(req)) { await auditar(id, 'ACCESO_DENEGADO', 'reporte', { tipo }); error(res, 403, 'Este reporte está disponible para Administración y Coordinación.'); return; }
+      const limite = Math.min(entero(req.query.limite) ?? 10, 100);
+      result = await pool.query(
+        `SELECT posicion, id_voluntario, voluntario, total_donaciones_gestionadas,
+                donaciones_alimento, donaciones_material, donaciones_economicas,
+                total_economico, to_char(ultima_gestion,'DD/MM/YYYY') AS ultima_gestion
+           FROM fn_ranking_voluntarios_donaciones_gestionadas($1::date,$2::date,$3::int,$4::varchar,$5::int)`,
+        [desde, hasta, campanaId, fTipoDonacion, limite]);
     } else { error(res, 400, 'Tipo de reporte no válido.'); return; }
     await auditar(id, 'GENERAR_REPORTE', tipo, { desde, hasta, campanaId });
     res.json({ tipo, desde, hasta, total: result.rows.length, filas: result.rows });
   } catch (e) { console.error('[Sprint6] reporte', e); error(res, 500, 'No se pudo generar el reporte. Verifica que la migración Sprint 6 esté aplicada.'); }
+});
+
+// Reportes con filtros propios por tipo (la lógica y los permisos están en reportesService)
+const actorReporte = (req: Request) => ({ id: actorId(req), esAdmin: esAdmin(req), esCoord: esCoord(req) });
+
+router.get('/reportes/opciones', async (req, res) => {
+  try { res.json(await opcionesReporte(actorReporte(req))); }
+  catch (e) { console.error('[Sprint6] opciones de reportes', e); error(res, 500, 'No se pudieron cargar las opciones de los filtros.'); }
+});
+
+router.get('/reportes/avanzado', async (req, res) => {
+  const { reporte, ...filtros } = req.query;
+  try {
+    const resultado = await generarReporte(req.query, actorReporte(req));
+    await auditar(actorId(req), 'GENERAR_REPORTE', resultado.reporte, filtros);
+    res.json(resultado);
+  } catch (e) {
+    if (e instanceof ErrorReporte) {
+      if (e.status === 403) await auditar(actorId(req), 'ACCESO_DENEGADO', 'reporte', { tipo: reporte }).catch(() => {});
+      error(res, e.status, e.message); return;
+    }
+    console.error('[Sprint6] reporte avanzado', e);
+    error(res, 500, 'No se pudo generar el reporte. Verifica que la migración Sprint 6 esté aplicada.');
+  }
 });
 
 router.get('/destinatarios', async (req, res) => {
@@ -154,6 +227,74 @@ router.post('/notificaciones/:id/reintentar', async (req, res) => {
     await auditar(actorId(req), 'REINTENTAR_NOTIFICACION', 'notificacion', { id });
     res.json({ mensaje: 'Reintento iniciado.' });
   } catch (e) { console.error(e); error(res, 500, 'No se pudo reintentar el envío.'); }
+});
+
+// ---------------------------------------------------------------------------
+// Bandeja de notificaciones internas (cada usuario ve solo las suyas)
+// ---------------------------------------------------------------------------
+router.get('/mis-notificaciones', async (req, res) => {
+  try {
+    const soloNoLeidas = req.query.soloNoLeidas === 'true';
+    const limite = Math.min(Number(req.query.limite) || 30, 100);
+    const r = await pool.query(
+      `SELECT id_notificacion, tipo, titulo, mensaje, entidad, id_entidad, leida, fecha_creacion
+         FROM notificacion_usuario WHERE id_usuario=$1 AND ($2::boolean = FALSE OR leida = FALSE)
+        ORDER BY fecha_creacion DESC, id_notificacion DESC LIMIT $3`, [actorId(req), soloNoLeidas, limite]);
+    const c = await pool.query('SELECT COUNT(*)::int AS n FROM notificacion_usuario WHERE id_usuario=$1 AND leida=FALSE', [actorId(req)]);
+    res.json({ no_leidas: c.rows[0].n, notificaciones: r.rows });
+  } catch (e) { console.error(e); error(res, 500, 'No se pudieron cargar tus notificaciones. Verifica que el script 15 de la base de datos esté aplicado.'); }
+});
+
+router.patch('/mis-notificaciones/leer-todas', async (req, res) => {
+  try {
+    const r = await pool.query('UPDATE notificacion_usuario SET leida=TRUE, fecha_lectura=NOW() WHERE id_usuario=$1 AND leida=FALSE', [actorId(req)]);
+    res.json({ actualizadas: r.rowCount });
+  } catch (e) { console.error(e); error(res, 500, 'No se pudieron marcar las notificaciones.'); }
+});
+
+router.patch('/mis-notificaciones/:id/leer', async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isInteger(id) || id <= 0) { error(res, 400, 'Identificador inválido.'); return; }
+  try {
+    const r = await pool.query('UPDATE notificacion_usuario SET leida=TRUE, fecha_lectura=NOW() WHERE id_notificacion=$1 AND id_usuario=$2', [id, actorId(req)]);
+    if (!r.rowCount) { error(res, 404, 'Notificación no encontrada.'); return; }
+    res.json({ mensaje: 'Notificación marcada como leída.' });
+  } catch (e) { console.error(e); error(res, 500, 'No se pudo marcar la notificación.'); }
+});
+
+// ---------------------------------------------------------------------------
+// Baja y reactivación de voluntarios (Administración o Coordinación)
+// Las reglas de negocio viven en fn_dar_baja_voluntario / fn_reactivar_voluntario.
+// ---------------------------------------------------------------------------
+const errorDeFuncion = (res: Response, e: unknown, generico: string) => {
+  const err = e as { code?: string; message?: string };
+  if (err.code === '42501') { error(res, 403, err.message || 'No tienes permisos.'); return; }
+  if (err.code === 'P0002') { error(res, 404, err.message || 'No encontrado.'); return; }
+  if (err.code === 'P0001') { error(res, 400, err.message || generico); return; }
+  console.error('[Sprint6]', e); error(res, 500, generico);
+};
+
+router.post('/voluntarios/:id/baja', async (req, res) => {
+  if (!esCoord(req)) { error(res, 403, 'Solo Administración o Coordinación pueden dar de baja a un voluntario.'); return; }
+  const idVol = Number(req.params.id);
+  const motivo = String(req.body?.motivo || '').trim();
+  if (!Number.isInteger(idVol) || idVol <= 0) { error(res, 400, 'Voluntario inválido.'); return; }
+  try {
+    const r = await pool.query('SELECT fn_dar_baja_voluntario($1,$2,$3) AS id_baja', [idVol, actorId(req), motivo]);
+    await auditar(actorId(req), 'DAR_BAJA_VOLUNTARIO', 'voluntario', { idVoluntario: idVol, motivo });
+    res.status(201).json({ id_baja: r.rows[0].id_baja, mensaje: 'Voluntario dado de baja. Se notificó al voluntario y a los administradores.' });
+  } catch (e) { errorDeFuncion(res, e, 'No se pudo dar de baja al voluntario.'); }
+});
+
+router.post('/voluntarios/:id/reactivar', async (req, res) => {
+  if (!esCoord(req)) { error(res, 403, 'Solo Administración o Coordinación pueden reactivar voluntarios.'); return; }
+  const idVol = Number(req.params.id);
+  if (!Number.isInteger(idVol) || idVol <= 0) { error(res, 400, 'Voluntario inválido.'); return; }
+  try {
+    await pool.query('SELECT fn_reactivar_voluntario($1,$2)', [idVol, actorId(req)]);
+    await auditar(actorId(req), 'REACTIVAR_VOLUNTARIO', 'voluntario', { idVoluntario: idVol });
+    res.json({ mensaje: 'Voluntario reactivado.' });
+  } catch (e) { errorDeFuncion(res, e, 'No se pudo reactivar al voluntario.'); }
 });
 
 export default router;

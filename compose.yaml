@@ -26,6 +26,7 @@ services:
     container_name: donaciones_backend
     restart: "no"
     environment:
+      DB_HOST: db
       DB_PORT: 5432
     ports:
       - "4000:4000"
