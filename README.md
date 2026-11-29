@@ -27,6 +27,9 @@
 
 ---
 
+> [!WARNING]
+> **¿Ya tenías el proyecto instalado?** Antes de usar la versión del Sprint 6, sigue la guía [Actualizar una copia existente](docs/SPRINT_6_NOTIFICACIONES_REPORTES.md#2-actualizar-una-copia-existente).
+
 ## Tabla de contenidos
 
 1. [Visión general](#1-visión-general)
@@ -74,7 +77,7 @@ Una plataforma web para gestionar el ciclo completo de la ayuda solidaria:
 | Donaciones, inventario y entregas      | ✅ Implementado | Registro propio/presencial, recepciones, trigger automático a `inventario`, fotos privadas, asignaciones, entregas y PDF         |
 | Gestión de voluntarios                 | ✅ Implementado | Solicitudes con historial, disponibilidad personal (`mi-disponibilidad`), disponibilidad del equipo, asistencia y seguimiento  |
 | Beneficiarios y ayudas                 | ✅ Implementado | Fichas, solicitudes de ayuda, evaluaciones, adjuntos (PDF/JPG/PNG), apoyos y evidencias fotográficas de entrega                |
-| Reportes y notificaciones (Sprint 6)   | ✅ Implementado | Reportes filtrados por fechas (donaciones, voluntariado, campañas, solicitudes), exportación CSV, envío y cola SMTP cada 30 s  |
+| Reportes y notificaciones (Sprint 6)   | ✅ Implementado | Reportes filtrados por fechas (donaciones, voluntariado, campañas, solicitudes), exportación CSV, envío y cola de correo cada 30 s, avisos internos y baja de voluntarios  |
 | Dashboard                              | 🟡 Mixto        | Postulaciones de rol, bandejas de revisión y accesos directos a todos los módulos; tarjetas KPI de resumen aún son referenciales |
 
 ### 1.3 Principios de diseño del sistema
@@ -101,6 +104,8 @@ Una plataforma web para gestionar el ciclo completo de la ayuda solidaria:
 | Git            | cualquiera reciente             |
 
 ### 2.2 Puesta en marcha en 6 pasos
+
+> Para comprobar la conexión del backend y diagnosticar errores, ver la [guía del Sprint 6](docs/SPRINT_6_NOTIFICACIONES_REPORTES.md#3-comprobar-la-conexión).
 
 ```powershell
 # 1. Clonar
@@ -173,7 +178,7 @@ Invoke-RestMethod http://localhost:4000/api/usuarios `
   - `/voluntarios/asistencia`: control de asistencia a actividades (Coordinador).
   - `/mi-disponibilidad` y `/voluntarios/mi-disponibilidad`: gestión de bloques horarios personales.
 - **Beneficiarios y Ayudas (`/beneficios`)**: fichas de beneficiario, solicitudes de ayuda con adjuntos, evaluaciones, apoyos y evidencias fotográficas de entrega.
-- **Reportes y Notificaciones (`/reportes`)**: generación de reportes por rango de fechas, exportación CSV, envío inmediato o programado de correos con cola en segundo plano (cada 30 s) y reintento manual.
+- **Reportes y Notificaciones (`/reportes`)**: generación de reportes por rango de fechas, exportación CSV, envío inmediato o programado de correos con cola en segundo plano (cada 30 s) y reintento manual. Incluye notificaciones internas, baja de voluntarios y rankings ([detalle del Sprint 6](docs/SPRINT_6_NOTIFICACIONES_REPORTES.md)).
 
 ### 3.2 Pendiente o en evolución
 
@@ -245,16 +250,16 @@ flowchart LR
     end
 
     subgraph API["Backend Express 4"]
-        R["routes/ + seguimiento/ + sprint6/<br/>definición HTTP"]
+        R["routes/ + seguimiento/<br/>definición HTTP"]
         M["middlewares/<br/>JWT · roles · multer · errores"]
         C["controllers/<br/>req → service → res"]
-        S["services/<br/>reglas de negocio + cola SMTP"]
+        S["services/<br/>reglas de negocio + cola de correo"]
         REP["repositories/<br/>SQL puro con pg"]
     end
 
     DB[("PostgreSQL 15<br/>28+ tablas y triggers")]
     FS["uploads/ & storage/<br/>archivos públicos y privados"]
-    MAIL["SMTP Gmail<br/>nodemailer"]
+    MAIL["Correo<br/>API de Brevo"]
 
     UI -->|"axios · JSON · Bearer JWT"| R
     R --> M --> C --> S --> REP --> DB
@@ -273,7 +278,7 @@ routes → middlewares → controllers → services → repositories → Postgre
 - `controllers` no importa `pg` ni ejecuta SQL.
 - `services` no conoce `req` ni `res`.
 - `repositories` concentra el SQL parametrizado y transacciones (`BEGIN/COMMIT/ROLLBACK`).
-- Nota: los módulos `seguimiento/` y `sprint6/` viven en carpetas propias bajo `backend/src/` (`seguimiento/` sigue el patrón completo controller/service/repository/model; `sprint6/sprint6Routes.ts` encapsula rutas, auditoría y cola de notificaciones).
+- Nota: el módulo `seguimiento/` vive en una carpeta propia bajo `backend/src/` (`seguimiento/` sigue el patrón completo controller/service/repository/model; `routes/sprint6Routes.ts` encapsula rutas, auditoría y cola de notificaciones).
 
 ### 5.3 Topología de despliegue (Docker Compose)
 
@@ -313,7 +318,6 @@ flowchart TB
 | `jsonwebtoken`        | 9.0     | Emisión y verificación de JWT                |
 | `bcrypt`              | 5.1     | Hash de contraseñas                          |
 | `multer`              | 1.4     | Subida de fotos de perfil, donación y ayudas |
-| `nodemailer`          | 6.9     | Recuperación de clave y notificaciones       |
 | `cors`                | 2.8     | CORS restringido a `FRONTEND_URL`            |
 | `dotenv`              | 16.4    | Variables de entorno                         |
 | `ts-node` + `nodemon` | 10 / 3  | Hot reload en desarrollo                     |
@@ -371,7 +375,7 @@ Sistema de Donaciones y Voluntariados/
 │   ├── 04_inserts_gestion_voluntarios.sql       # datos de prueba de disponibilidad
 │   ├── 05_evidencias_entrega.sql        # apoyo_evidencia
 │   ├── 06_entregas_beneficiarios.sql    # entrega_donacion y control de salidas
-│   └── 07_sprint6_notificaciones_reportes.sql   # tablas de notificaciones y auditoría Sprint 6
+│   └── 15_sprint6_notificaciones_bajas_reportes.sql # notificaciones internas, bajas y reportes
 │
 ├── backend/
 │   ├── Dockerfile
@@ -388,13 +392,12 @@ Sistema de Donaciones y Voluntariados/
 │       ├── services/                    # lógica de negocio + emailService + donacionIntegraciones + donacionNotificador
 │       ├── repositories/                # acceso a datos SQL puro
 │       ├── models/                      # interfaces y DTOs
-│       ├── routes/                      # auth, user, donacion, campana, disponibilidad, voluntarioSolicitudes, ayuda
+│       ├── routes/                      # auth, user, donacion, campana, disponibilidad, voluntarioSolicitudes, ayuda, sprint6
 │       ├── middlewares/                 # authMiddleware, donacionAccess, errorMiddleware, asyncHandler
 │       ├── validators/                  # ayudaValidator, donacionValidator, usuarioValidator
 │       ├── utils/                       # AppError, syncSecuencias, validaciones
 │       ├── types/                       # express.d.ts
-│       ├── seguimiento/                 # módulo seguimiento (routes, controller, service, repository, model)
-│       └── sprint6/                     # sprint6Routes.ts (reportes, notificaciones y auditoría)
+│       └── seguimiento/                 # módulo seguimiento (routes, controller, service, repository, model)
 │
 └── frontend/
     ├── Dockerfile
@@ -433,7 +436,7 @@ Sistema de Donaciones y Voluntariados/
 
 Los scripts en `database/` se ejecutan alfabéticamente cuando PostgreSQL inicializa un volumen vacío (`/docker-entrypoint-initdb.d`).
 
-En bases de datos existentes, aplicar los nuevos scripts de migración manualmente; los scripts de inicialización no se vuelven a ejecutar sobre un volumen ya creado. Para solicitudes de participación en actividades, ejecutar `database/08_solicitudes_actividades.sql`.
+En bases de datos existentes, aplicar los nuevos scripts de migración manualmente; los scripts de inicialización no se vuelven a ejecutar sobre un volumen ya creado. Para solicitudes de participación en actividades, ejecutar `database/08_solicitudes_actividades.sql`. Para el Sprint 6, seguir su [guía](docs/SPRINT_6_NOTIFICACIONES_REPORTES.md).
 
 | Script                                        | Contenido principal                                                                                      |
 | --------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
@@ -445,8 +448,9 @@ En bases de datos existentes, aplicar los nuevos scripts de migración manualmen
 | `04_inserts_gestion_voluntarios.sql`          | Horarios iniciales de disponibilidad para voluntarios de prueba                                          |
 | `05_evidencias_entrega.sql`                   | `apoyo_evidencia`                                                                                        |
 | `06_entregas_beneficiarios.sql`               | `entrega_donacion`, ajustes a `inventario_destino` y función `fn_controlar_salida_inventario`            |
-| `07_sprint6_notificaciones_reportes.sql`      | `sprint6_notificacion`, `sprint6_notificacion_destinatario`, `sprint6_auditoria`                         |
 | `08_solicitudes_actividades.sql`              | Estados de solicitud para participación en actividades y control de cupos al aprobarlas                 |
+| `11_z_aplicar_migraciones.sql`                | Ejecuta las migraciones que necesitan los datos de ejemplo 12 y 13                                       |
+| `15_sprint6_notificaciones_bajas_reportes.sql` | `notificacion_usuario`, `voluntario_baja`, disparadores de avisos y funciones de baja y reportes        |
 
 ### 8.2 Tablas y triggers principales
 
@@ -461,10 +465,10 @@ En bases de datos existentes, aplicar los nuevos scripts de migración manualmen
   - Triggers `trg_verificar_cupo_actividad` (control de cupo máximo) y `trg_promover_voluntario_por_asistencia` (promueve voluntarios `Pendiente` a `Aprobado` al registrar asistencia).
 - **Voluntariado**: `disponibilidad_voluntario`, `historial_voluntario` (`trg_historial_voluntario_estado`).
 - **Beneficiarios y Ayudas**: `beneficiario_ayuda_ficha`, `solicitud_ayuda`, `evaluacion_ayuda`, `apoya_a`, `apoyo_historial`, `solicitud_ayuda_adjunto`, `apoyo_evidencia`.
-- **Sprint 6**: `sprint6_notificacion`, `sprint6_notificacion_destinatario`, `sprint6_auditoria`.
+- **Sprint 6**: `sprint6_notificacion`, `sprint6_notificacion_destinatario`, `sprint6_auditoria`, `notificacion_usuario`, `voluntario_baja`.
 
 > [!CAUTION]
-> `docker compose down -v` **borra todos los datos** del volumen `pgdata`. Si ya tienes un volumen existente y necesitas aplicar un script nuevo (por ejemplo `06_*` o `07_*`), ejecútalo manualmente con `psql` (ver sección 16.4).
+> `docker compose down -v` **borra todos los datos** del volumen `pgdata`. Si ya tienes un volumen existente y necesitas aplicar un script nuevo (por ejemplo `15_*`), ejecútalo manualmente con `psql` (ver sección 16.4).
 
 ---
 
@@ -480,10 +484,10 @@ En bases de datos existentes, aplicar los nuevos scripts de migración manualmen
 
 `src/app.ts` configura:
 
-1. `x-powered-by` deshabilitado y `cors` restringido a `FRONTEND_URL`.
+1. `x-powered-by` deshabilitado y `cors` restringido a los orígenes de `FRONTEND_URL` y a `localhost:5173`.
 2. `express.json()` y archivos estáticos públicos en `/uploads`.
 3. Logger por consola.
-4. `GET /api/health` y `GET /`.
+4. `GET /api/health`, `GET /api/health/db` y `GET /`.
 5. Rutas montadas: `/api/auth`, `/api/usuarios`, `/api/donaciones`, `/api/campanas`, `/api/voluntarios`, `/api/ayudas`, `/api/seguimiento`, `/api/sprint6`.
 6. `notFoundMiddleware` y `errorMiddleware`.
 
@@ -621,11 +625,18 @@ Base URL local: `http://localhost:4000/api`. Todas las rutas protegidas requiere
 
 | Método | Ruta                                         | Auth | Rol                 | Descripción                                                    |
 | ------ | -------------------------------------------- | :--: | ------------------- | -------------------------------------------------------------- |
-| `GET`  | `/api/sprint6/reportes`                      |  Sí  | Autenticado         | `?tipo=donaciones\|voluntariado\|campanas\|solicitudes&desde=&hasta=` |
+| `GET`  | `/api/sprint6/reportes`                      |  Sí  | Autenticado         | `?tipo=donaciones\|voluntariado\|campanas\|solicitudes\|voluntarios_baja\|ranking_donantes\|ranking_voluntarios&desde=&hasta=` |
 | `GET`  | `/api/sprint6/destinatarios`                 |  Sí  | Coordinador / Admin | Admin ve activos; Coordinador ve voluntarios aprobados         |
 | `GET`  | `/api/sprint6/notificaciones`                |  Sí  | Coordinador / Admin | Historial de notificaciones enviadas/programadas               |
 | `POST` | `/api/sprint6/notificaciones`                |  Sí  | Coordinador / Admin | Crea envío inmediato o programado (`programadaPara`)           |
 | `POST` | `/api/sprint6/notificaciones/:id/reintentar` |  Sí  | Coordinador / Admin | Reintenta envíos pendientes o fallidos                         |
+| `GET`  | `/api/sprint6/reportes/avanzado`             |  Sí  | Según reporte       | `?reporte=campanas\|donaciones\|donantes\|voluntariado\|voluntarios_baja\|usuarios\|solicitudes&vista=&desde=&hasta=` más sus filtros |
+| `GET`  | `/api/sprint6/reportes/opciones`             |  Sí  | Autenticado         | Listas para los filtros, según el rol |
+| `GET`  | `/api/sprint6/mis-notificaciones`            |  Sí  | Autenticado         | Notificaciones internas propias |
+| `PATCH` | `/api/sprint6/mis-notificaciones/leer-todas` |  Sí  | Autenticado         | Marca todas como leídas |
+| `PATCH` | `/api/sprint6/mis-notificaciones/:id/leer`   |  Sí  | Autenticado         | Marca una como leída |
+| `POST` | `/api/sprint6/voluntarios/:id/baja`          |  Sí  | Coordinador / Admin | Da de baja a un voluntario (`motivo`) |
+| `POST` | `/api/sprint6/voluntarios/:id/reactivar`     |  Sí  | Coordinador / Admin | Reactiva a un voluntario |
 
 ---
 
@@ -716,9 +727,10 @@ DB_NAME=bd_donaciones_voluntariado
 # Seguridad
 JWT_SECRET=cambia_por_un_secreto_largo_y_aleatorio
 
-# Correo (Gmail: usar contraseña de aplicación)
-EMAIL_USER=tu_correo@gmail.com
-EMAIL_PASS=tu_password_de_aplicacion
+# Correo (API de Brevo; el remitente debe estar verificado en Brevo)
+BREVO_API_KEY=tu_api_key_de_brevo
+EMAIL_USER=tu_correo_remitente@ejemplo.com
+EMAIL_FROM_NAME=Donaciones y Voluntarios
 
 # Frontend permitido por CORS
 FRONTEND_URL=http://localhost:5173
@@ -806,7 +818,7 @@ docker compose down -v   # ⚠️ borra volúmenes y datos
 docker exec -it postgres-db-donaciones_y_voluntariado psql -U admin -d bd_donaciones_voluntariado
 
 # Aplicar una migración manual a un volumen existente
-Get-Content database\07_sprint6_notificaciones_reportes.sql |
+Get-Content database\15_sprint6_notificaciones_bajas_reportes.sql |
   docker exec -i postgres-db-donaciones_y_voluntariado psql -U admin -d bd_donaciones_voluntariado
 ```
 
@@ -844,7 +856,7 @@ Get-Content database\07_sprint6_notificaciones_reportes.sql |
 - Agregar suite de pruebas automatizadas (Vitest/Jest + Supertest) y pipeline CI.
 - Configurar ESLint + Prettier y especificación OpenAPI 3 / Swagger.
 - Conectar los KPIs del `Dashboard` a métricas reales en tiempo real.
-- Estandarizar `sprint6/` a la arquitectura `routes → controller → service → repository`.
+- Estandarizar `routes/sprint6Routes.ts` a la arquitectura `routes → controller → service → repository`.
 - Implementar paginación en servidor para listados extensos (`GET /api/usuarios`, etc.).
 
 ---
@@ -854,9 +866,9 @@ Get-Content database\07_sprint6_notificaciones_reportes.sql |
 | Síntoma                                          | Causa probable                                               | Solución                                                                 |
 | ------------------------------------------------ | ------------------------------------------------------------ | ------------------------------------------------------------------------ |
 | `No se pudo conectar a la base de datos`         | Contenedor `db` apagado o `.env` faltante                    | `docker compose up -d db`; verificar `.env` en la raíz                   |
-| Faltan tablas de módulos recientes (`sprint6_*`, etc.) | Volumen `pgdata` ya existía antes de los nuevos scripts | Aplicar los scripts `03`–`07` con `psql` o recrear con `down -v` (dev)   |
+| Faltan tablas de módulos recientes (`sprint6_*`, etc.) | Volumen `pgdata` ya existía antes de los nuevos scripts | Aplicar con `psql` los scripts pendientes o recrear con `down -v` (dev)   |
 | Login falla con cuentas de prueba                | Contraseña incorrecta o cuenta `Inactivo`                    | Usar `Passw123` (ID 9 `paola.duran@gmail.com` es `Inactivo` a propósito) |
-| Correos de recuperación o Sprint 6 no se envían  | `EMAIL_USER` / `EMAIL_PASS` vacíos o sin contraseña de app   | Configurar contraseña de aplicación de Gmail en `.env`; revisar logs     |
+| Correos de recuperación o Sprint 6 no se envían  | Falta `BREVO_API_KEY` / `EMAIL_USER` o remitente sin verificar | Configurar Brevo en el `.env` raíz; revisar logs                       |
 | Fotos de perfil no cargan                        | URL de backend inaccesible o archivo no existe en `uploads/` | Verificar `VITE_API_URL` y `backend/uploads/perfiles`                    |
 | `tsc` falla por variables sin usar               | `noUnusedLocals` / `noUnusedParameters` activos              | Limpiar imports o variables no utilizadas                                |
 

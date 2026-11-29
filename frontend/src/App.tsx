@@ -39,6 +39,7 @@ import DisponibilidadEquipoPage from './pages/voluntarios/DisponibilidadEquipoPa
 import AsistenciaPage from './pages/voluntarios/AsistenciaPage';
 import MiDisponibilidadPage from './pages/voluntarios/MiDisponibilidadPage';
 import ReportesNotificacionesPage from './pages/ReportesNotificacionesPage';
+import CampanaNotificacionPage from './pages/sprint6/CampanaNotificacionPage';
 
 
 function App() {
@@ -64,6 +65,8 @@ function App() {
             <Route path="/donaciones" element={<DonacionesPage />} />
             <Route path="/beneficios" element={<BeneficiariosAyudasPage />} />
             <Route path="/campanas" element={<CampanasPage />} />
+            {/* Sprint 6: destino contextual de notificaciones de campaña */}
+            <Route path="/sprint6/campanas/:id" element={<CampanaNotificacionPage />} />
 
             <Route element={<RutasPorRol roles={['Administrador', 'Admin', 'Coordinador', 'Donante', 'Voluntario', 'Beneficiario']} />}>
               <Route path="/reportes" element={<ReportesNotificacionesPage />} />
