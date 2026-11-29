@@ -68,6 +68,7 @@ const normalizarEstadoBeneficiario = (estado?: string | null): string => {
   const valor = (estado || '').toLowerCase().trim();
   if (valor === 'verificado') return 'Verificado';
   if (valor === 'rechazado') return 'Rechazado';
+  if (valor === 'corregir') return 'Corregir';
   return 'Pendiente';
 };
 
@@ -870,12 +871,27 @@ export const usuarioRepository = {
     query += ` ORDER BY u.fecha_registro DESC`;
 
     const { rows } = await pool.query(query, params);
-    return rows;
+    const solicitudes = await Promise.all(rows.map(async (row: any) => {
+      const documentos = await pool.query(
+        `SELECT id_documento,nombre,mime,octet_length(contenido) AS bytes,revision
+         FROM beneficiario_solicitud_documento WHERE id_usuario=$1 ORDER BY creado_en,id_documento`,
+        [row.id_usuario]
+      );
+      const historial = await pool.query(
+        `SELECT h.*,u.nombre || ' ' || u.apellido AS revisor_nombre
+         FROM beneficiario_revision_historial h
+         LEFT JOIN usuario u ON u.id_usuario=h.revisor_id
+         WHERE h.id_usuario=$1 ORDER BY h.fecha DESC,h.id_historial DESC`,
+        [row.id_usuario]
+      );
+      return { ...row, documentos: documentos.rows, historial: historial.rows };
+    }));
+    return solicitudes;
   },
 
   async revisarSolicitudBeneficiario(
     id_beneficiario: number | string,
-    nuevoEstado: 'Verificado' | 'Rechazado',
+    nuevoEstado: 'Verificado' | 'Rechazado' | 'Corregir',
     revisorId: number,
     motivoRechazo?: string
   ): Promise<{ id_usuario: number; estado: string }> {
@@ -883,11 +899,21 @@ export const usuarioRepository = {
     try {
       await client.query('BEGIN');
 
+      const anterior = await client.query(
+        `SELECT estado FROM beneficiario WHERE id_usuario=$1 FOR UPDATE`,
+        [id_beneficiario]
+      );
       await client.query(
         `UPDATE beneficiario
          SET estado = $1, revisado_por = $2, fecha_revision = CURRENT_TIMESTAMP, motivo_rechazo = $3
          WHERE id_usuario = $4`,
         [nuevoEstado, revisorId, motivoRechazo?.trim() || null, id_beneficiario]
+      );
+      await client.query(
+        `INSERT INTO beneficiario_revision_historial
+         (id_usuario,estado_anterior,estado_nuevo,revisor_id,motivo)
+         VALUES($1,$2,$3,$4,$5)`,
+        [id_beneficiario, anterior.rows[0]?.estado || null, nuevoEstado, revisorId, motivoRechazo?.trim() || null]
       );
 
       if (nuevoEstado === 'Verificado') {
@@ -946,37 +972,59 @@ export const usuarioRepository = {
       direccion: string;
       necesidad: string;
       descripcion?: string | null;
-    }
+    },
+    archivos: Express.Multer.File[] = []
   ): Promise<{ id_usuario: number; mensaje: string } | null> {
-    const { rows } = await pool.query<{ id_usuario: number }>(
-      `INSERT INTO beneficiario (id_usuario, tipo_beneficiario, documento, direccion, necesidad, descripcion, estado)
-       VALUES ($1, $2, $3, $4, $5, $6, 'Pendiente')
-       ON CONFLICT (id_usuario) DO UPDATE SET
-         tipo_beneficiario = EXCLUDED.tipo_beneficiario,
-         documento         = EXCLUDED.documento,
-         direccion         = EXCLUDED.direccion,
-         necesidad         = EXCLUDED.necesidad,
-         descripcion       = EXCLUDED.descripcion,
-         estado            = CASE WHEN beneficiario.estado = 'Verificado'
-                                  THEN beneficiario.estado ELSE 'Pendiente' END,
-         motivo_rechazo    = CASE WHEN beneficiario.estado = 'Verificado'
-                                  THEN beneficiario.motivo_rechazo ELSE NULL END,
-         revisado_por      = CASE WHEN beneficiario.estado = 'Verificado'
-                                  THEN beneficiario.revisado_por ELSE NULL END,
-         fecha_revision    = CASE WHEN beneficiario.estado = 'Verificado'
-                                  THEN beneficiario.fecha_revision ELSE NULL END
-       WHERE beneficiario.estado = 'Rechazado'
-       RETURNING id_usuario`,
-      [
-        id_usuario,
-        normalizarTipoBeneficiario(datos.tipo_beneficiario),
-        datos.documento.trim(),
-        datos.direccion.trim(),
-        datos.necesidad.trim(),
-        datos.descripcion?.trim() || null,
-      ]
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const { rows } = await client.query<{ id_usuario: number }>(
+        `INSERT INTO beneficiario (id_usuario, tipo_beneficiario, documento, direccion, necesidad, descripcion, estado)
+         VALUES ($1, $2, $3, $4, $5, $6, 'Pendiente')
+         ON CONFLICT (id_usuario) DO UPDATE SET
+           tipo_beneficiario = EXCLUDED.tipo_beneficiario,
+           documento = EXCLUDED.documento,
+           direccion = EXCLUDED.direccion,
+           necesidad = EXCLUDED.necesidad,
+           descripcion = EXCLUDED.descripcion,
+           estado = CASE WHEN beneficiario.estado = 'Verificado' THEN beneficiario.estado ELSE 'Pendiente' END,
+           motivo_rechazo = CASE WHEN beneficiario.estado = 'Verificado' THEN beneficiario.motivo_rechazo ELSE NULL END,
+           revisado_por = CASE WHEN beneficiario.estado = 'Verificado' THEN beneficiario.revisado_por ELSE NULL END,
+           fecha_revision = CASE WHEN beneficiario.estado = 'Verificado' THEN beneficiario.fecha_revision ELSE NULL END
+         WHERE beneficiario.estado = 'Rechazado' OR beneficiario.estado = 'Corregir' OR beneficiario.estado = 'Pendiente'
+         RETURNING id_usuario`,
+        [id_usuario, normalizarTipoBeneficiario(datos.tipo_beneficiario), datos.documento.trim(), datos.direccion.trim(), datos.necesidad.trim(), datos.descripcion?.trim() || null]
+      );
+      if (!rows[0]) return null;
+
+      if (archivos.length) {
+        await client.query(
+          `DELETE FROM beneficiario_solicitud_documento WHERE id_usuario=$1`,
+          [id_usuario]
+        );
+        for (const archivo of archivos) {
+          await client.query(
+            `INSERT INTO beneficiario_solicitud_documento(id_usuario,nombre,mime,contenido)
+             VALUES($1,$2,$3,$4)`,
+            [id_usuario, archivo.originalname, archivo.mimetype, archivo.buffer]
+          );
+        }
+      }
+      await client.query('COMMIT');
+      return { id_usuario: Number(id_usuario), mensaje: 'Solicitud de beneficiario enviada con éxito' };
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+  },
+
+  async obtenerDocumentoBeneficiario(id: number | string) {
+    const { rows } = await pool.query(
+      `SELECT nombre,mime,contenido FROM beneficiario_solicitud_documento WHERE id_documento=$1`,
+      [id]
     );
-    if (!rows[0]) return null;
-    return { id_usuario: Number(id_usuario), mensaje: 'Solicitud de beneficiario enviada con éxito' };
+    return rows[0] || null;
   },
 };
