@@ -2,6 +2,8 @@
 export type EstadoParticipacion =
   | 'Inscrito'
   | 'Confirmado'
+  | 'Pendiente'
+  | 'Rechazado'
   | 'Asistio'
   | 'No_Asistio'
   | 'Cancelado';

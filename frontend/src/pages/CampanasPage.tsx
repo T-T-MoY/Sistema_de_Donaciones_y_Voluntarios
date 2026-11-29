@@ -371,7 +371,7 @@ export default function CampanasPage() {
   const inscribirmeActividad = async (idActividad: number) => {
     try {
       await campanaApi.inscribirse(idActividad);
-      notificar('¡Te has inscrito exitosamente a esta actividad!');
+      notificar('Solicitud enviada. Quedará pendiente de aprobación.');
       cargarTodo();
     } catch (err: any) {
       alert(err.response?.data?.error || 'No se pudo completar la inscripción');
@@ -998,7 +998,11 @@ export default function CampanasPage() {
                   {actividadesFiltradas.map((act) => {
                     const cupos = act.cupos_disponibles ?? act.max_voluntarios;
                     const sinCupos = cupos <= 0;
-                    const yaInscrito = Boolean(act.mi_participacion && act.mi_participacion.estado !== 'Cancelado');
+                    const estadoMiParticipacion = act.mi_participacion?.estado;
+                    const solicitudPendiente = estadoMiParticipacion === 'Pendiente';
+                    const yaInscrito = ['Inscrito', 'Confirmado', 'Asistio', 'No_Asistio'].includes(
+                      estadoMiParticipacion ?? ''
+                    );
 
                     // Validación de campaña o actividad inactiva/finalizada
                     const campanaFinalizada = act.campanas_asociadas?.find(
@@ -1098,7 +1102,21 @@ export default function CampanasPage() {
 
                         <div className="space-y-2 pt-3 border-t border-border/80 dark:border-border">
                           {/* Botón de inscripción para el usuario */}
-                          {yaInscrito ? (
+                          {solicitudPendiente ? (
+                            <div className="flex items-center justify-between bg-warning-soft dark:bg-warning-soft/60 border border-warning/25 p-2.5 rounded-xl">
+                              <span className="text-xs font-bold text-warning inline-flex items-center gap-1.5">
+                                <span>Solicitud pendiente de aprobación</span>
+                              </span>
+                              {!campanaFinalizada && !actividadFinalizada && (
+                                <button
+                                  onClick={() => cancelarInscripcion(act.id_actividad)}
+                                  className="press text-xs text-error dark:text-error hover:underline font-semibold"
+                                >
+                                  Cancelar
+                                </button>
+                              )}
+                            </div>
+                          ) : yaInscrito ? (
                             <div className="flex items-center justify-between bg-success-soft dark:bg-success-soft/60 border border-success/25 dark:border-success/30 p-2.5 rounded-xl">
                               <span className="text-xs font-bold text-success dark:text-success inline-flex items-center gap-1.5">
                                 {Icono.check}
@@ -1114,23 +1132,32 @@ export default function CampanasPage() {
                               )}
                             </div>
                           ) : (
-                            <button
-                              disabled={bloqueoInscripcion}
-                              onClick={() => inscribirmeActividad(act.id_actividad)}
-                              className={`press w-full py-2.5 px-3 rounded-xl text-xs font-semibold shadow-soft text-center ${
-                                bloqueoInscripcion
-                                  ? 'bg-surface-inset dark:bg-surface-elevated text-text-subtle cursor-not-allowed border border-border'
-                                  : 'bg-primary hover:bg-primary-hover text-on-primary'
-                              }`}
-                            >
-                              {campanaFinalizada
-                                ? 'Campaña Finalizada'
-                                : actividadFinalizada
-                                ? `Actividad ${act.estado}`
-                                : sinCupos
-                                ? 'Cupos Agotados'
-                                : 'Inscribirme como Voluntario'}
-                            </button>
+                            <>
+                              {estadoMiParticipacion === 'Rechazado' && (
+                                <p className="text-center text-xs font-semibold text-error">
+                                  Tu solicitud anterior fue rechazada.
+                                </p>
+                              )}
+                              <button
+                                disabled={bloqueoInscripcion}
+                                onClick={() => inscribirmeActividad(act.id_actividad)}
+                                className={`press w-full py-2.5 px-3 rounded-xl text-xs font-semibold shadow-soft text-center ${
+                                  bloqueoInscripcion
+                                    ? 'bg-surface-inset dark:bg-surface-elevated text-text-subtle cursor-not-allowed border border-border'
+                                    : 'bg-primary hover:bg-primary-hover text-on-primary'
+                                }`}
+                              >
+                                {campanaFinalizada
+                                  ? 'Campaña Finalizada'
+                                  : actividadFinalizada
+                                  ? `Actividad ${act.estado}`
+                                  : sinCupos
+                                  ? 'Cupos Agotados'
+                                  : estadoMiParticipacion === 'Rechazado'
+                                  ? 'Solicitar nuevamente'
+                                  : 'Solicitar unirme como voluntario'}
+                              </button>
+                            </>
                           )}
 
                           {/* Acciones de administración / coordinación */}
@@ -1218,10 +1245,20 @@ export default function CampanasPage() {
                                 ? 'bg-success-soft text-success dark:bg-success-soft dark:text-success'
                                 : p.estado === 'Cancelado'
                                 ? 'bg-surface-elevated text-text-muted dark:bg-surface-elevated dark:text-text-subtle'
+                                : p.estado === 'Rechazado'
+                                ? 'bg-error-soft text-error dark:bg-error-soft dark:text-error'
+                                : p.estado === 'Pendiente'
+                                ? 'bg-warning-soft text-warning dark:bg-warning-soft dark:text-warning'
                                 : 'bg-primary-soft text-primary dark:bg-primary-soft dark:text-primary-hover'
                             }`}
                           >
-                            {p.asistio ? 'Asistió' : p.estado}
+                            {p.asistio
+                              ? 'Asistió'
+                              : p.estado === 'Pendiente'
+                              ? 'Solicitud pendiente'
+                              : p.estado === 'Rechazado'
+                              ? 'Solicitud rechazada'
+                              : p.estado}
                           </span>
                         </div>
                         <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-text-muted dark:text-text-subtle tabular-nums">
@@ -1241,7 +1278,7 @@ export default function CampanasPage() {
                           <span className="text-xs font-extrabold text-text dark:text-text tabular-nums">
                             {p.asistio ? `${p.horas_acreditadas} hrs acreditadas` : 'Sin horas acreditadas'}
                           </span>
-                          {!p.asistio && p.estado !== 'Cancelado' && (
+                          {!p.asistio && ['Pendiente', 'Inscrito', 'Confirmado'].includes(p.estado) && (
                             <button
                               onClick={() => cancelarInscripcion(p.id_actividad)}
                               className="press text-xs text-error dark:text-error font-semibold px-2.5 py-1 rounded-lg bg-error-soft/70"
@@ -1285,10 +1322,20 @@ export default function CampanasPage() {
                                     ? 'bg-success-soft text-success dark:bg-success-soft dark:text-success'
                                     : p.estado === 'Cancelado'
                                     ? 'bg-surface-elevated text-text-muted dark:bg-surface-elevated dark:text-text-subtle'
+                                    : p.estado === 'Rechazado'
+                                    ? 'bg-error-soft text-error dark:bg-error-soft dark:text-error'
+                                    : p.estado === 'Pendiente'
+                                    ? 'bg-warning-soft text-warning dark:bg-warning-soft dark:text-warning'
                                     : 'bg-primary-soft text-primary dark:bg-primary-soft dark:text-primary-hover'
                                 }`}
                               >
-                                {p.asistio ? 'Asistió' : p.estado}
+                                {p.asistio
+                                  ? 'Asistió'
+                                  : p.estado === 'Pendiente'
+                                  ? 'Solicitud pendiente'
+                                  : p.estado === 'Rechazado'
+                                  ? 'Solicitud rechazada'
+                                  : p.estado}
                               </span>
                             </td>
                             <td className="p-4 font-extrabold text-text dark:text-text">
@@ -1298,7 +1345,7 @@ export default function CampanasPage() {
                               {p.observaciones || 'Sin observaciones'}
                             </td>
                             <td className="p-4 text-right">
-                              {!p.asistio && p.estado !== 'Cancelado' && (
+                              {!p.asistio && ['Pendiente', 'Inscrito', 'Confirmado'].includes(p.estado) && (
                                 <button
                                   onClick={() => cancelarInscripcion(p.id_actividad)}
                                   className="text-xs text-error dark:text-error hover:underline font-semibold"

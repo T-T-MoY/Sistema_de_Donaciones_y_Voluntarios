@@ -591,7 +591,7 @@ CREATE TABLE IF NOT EXISTS participa (
     fecha_inscripcion           TIMESTAMP NOT NULL DEFAULT (CURRENT_TIMESTAMP AT TIME ZONE 'America/La_Paz'),
     asistio                     BOOLEAN NOT NULL DEFAULT FALSE,
     estado                      VARCHAR(20) NOT NULL DEFAULT 'Inscrito'
-                                CHECK (estado IN ('Inscrito', 'Confirmado', 'Asistio', 'No_Asistio', 'Cancelado')),
+                                CHECK (estado IN ('Pendiente', 'Inscrito', 'Confirmado', 'Rechazado', 'Asistio', 'No_Asistio', 'Cancelado')),
     observaciones               TEXT,
     horas_acreditadas           NUMERIC(4,2) NOT NULL DEFAULT 0 CHECK (horas_acreditadas >= 0),
     fecha_asistencia            TIMESTAMP,
@@ -624,7 +624,7 @@ DECLARE
     v_max INT;
     v_actual INT;
 BEGIN
-    IF NEW.estado = 'Cancelado' THEN
+    IF NEW.estado NOT IN ('Inscrito', 'Confirmado', 'Asistio', 'No_Asistio') THEN
         RETURN NEW;
     END IF;
 
@@ -636,7 +636,7 @@ BEGIN
     SELECT COUNT(*) INTO v_actual
       FROM participa
      WHERE id_actividad = NEW.id_actividad
-       AND estado <> 'Cancelado'
+       AND estado IN ('Inscrito', 'Confirmado', 'Asistio', 'No_Asistio')
        AND (TG_OP = 'INSERT' OR id_participacion <> NEW.id_participacion);
 
     IF v_actual >= v_max THEN

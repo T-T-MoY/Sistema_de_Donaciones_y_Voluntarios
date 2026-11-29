@@ -433,6 +433,8 @@ Sistema de Donaciones y Voluntariados/
 
 Los scripts en `database/` se ejecutan alfabéticamente cuando PostgreSQL inicializa un volumen vacío (`/docker-entrypoint-initdb.d`).
 
+En bases de datos existentes, aplicar los nuevos scripts de migración manualmente; los scripts de inicialización no se vuelven a ejecutar sobre un volumen ya creado. Para solicitudes de participación en actividades, ejecutar `database/08_solicitudes_actividades.sql`.
+
 | Script                                        | Contenido principal                                                                                      |
 | --------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
 | `01_schema.sql`                               | Núcleo de Usuarios (5 tablas), Donaciones/Inventario (11 tablas + 3 triggers), Campañas/Actividades (4 tablas + 2 triggers) |
@@ -444,6 +446,7 @@ Los scripts en `database/` se ejecutan alfabéticamente cuando PostgreSQL inicia
 | `05_evidencias_entrega.sql`                   | `apoyo_evidencia`                                                                                        |
 | `06_entregas_beneficiarios.sql`               | `entrega_donacion`, ajustes a `inventario_destino` y función `fn_controlar_salida_inventario`            |
 | `07_sprint6_notificaciones_reportes.sql`      | `sprint6_notificacion`, `sprint6_notificacion_destinatario`, `sprint6_auditoria`                         |
+| `08_solicitudes_actividades.sql`              | Estados de solicitud para participación en actividades y control de cupos al aprobarlas                 |
 
 ### 8.2 Tablas y triggers principales
 

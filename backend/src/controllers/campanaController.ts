@@ -118,9 +118,27 @@ export const campanaController = {
     const { observaciones } = req.body;
     const participacion = await campanaService.inscribirVoluntario(idActividad, idUsuario, observaciones);
     res.status(201).json({
-      mensaje: 'Inscripción a la actividad realizada exitosamente',
+      mensaje: 'Solicitud para unirse a la actividad enviada exitosamente',
       participacion,
     });
+  },
+
+  async listarSolicitudesActividades(_req: Request, res: Response) {
+    const solicitudes = await campanaService.listarSolicitudesActividades();
+    res.json(solicitudes);
+  },
+
+  async revisarSolicitudActividad(req: Request, res: Response) {
+    const estado = req.body?.estado;
+    if (estado !== 'Confirmado' && estado !== 'Rechazado') {
+      res.status(400).json({ error: 'El estado debe ser Confirmado o Rechazado' });
+      return;
+    }
+    const participacion = await campanaService.revisarSolicitudActividad(
+      Number(req.params.idParticipacion),
+      estado
+    );
+    res.json({ mensaje: 'Solicitud de actividad revisada exitosamente', participacion });
   },
 
   async desinscribirse(req: Request, res: Response) {

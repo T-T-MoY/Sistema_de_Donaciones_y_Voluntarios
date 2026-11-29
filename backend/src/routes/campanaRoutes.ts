@@ -24,6 +24,8 @@ router.post('/actividades/:id(\\d+)/desinscribirse', asyncHandler(c.desinscribir
 
 // Consulta general autenticada
 router.get('/actividades', asyncHandler(c.listarActividades));
+router.get('/actividades/solicitudes', esCoordinadorOAdmin, asyncHandler(c.listarSolicitudesActividades));
+router.patch('/actividades/solicitudes/:idParticipacion(\\d+)', esCoordinadorOAdmin, asyncHandler(c.revisarSolicitudActividad));
 router.get('/actividades/:id(\\d+)', asyncHandler(c.obtenerActividadPorId));
 router.get('/:id(\\d+)', asyncHandler(c.obtenerPorId));
 router.get('/', asyncHandler(c.listar));

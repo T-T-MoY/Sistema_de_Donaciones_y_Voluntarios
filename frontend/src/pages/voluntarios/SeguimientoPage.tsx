@@ -28,6 +28,10 @@ function textoEstado(estado: string) {
       return 'Pendiente';
     case 'Confirmado':
       return 'Pendiente';
+    case 'Pendiente':
+      return 'Solicitud pendiente';
+    case 'Rechazado':
+      return 'Solicitud rechazada';
     case 'Cancelado':
       return 'Cancelado';
     default:
@@ -40,6 +44,8 @@ function colorEstado(estado: string) {
     case 'Asistio':
       return 'bg-success-soft text-success';
     case 'No_Asistio':
+      return 'bg-error-soft text-error';
+    case 'Rechazado':
       return 'bg-error-soft text-error';
     case 'Cancelado':
       return 'bg-surface-sunken text-text-subtle';
