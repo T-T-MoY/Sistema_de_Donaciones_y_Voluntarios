@@ -70,9 +70,11 @@ interface MapaSelectorProps {
   lng: number | null;
   onSelect: (lat: number, lng: number) => void;
   altura?: string;
+  soloLectura?: boolean;
+  etiqueta?: string;
 }
 
-export const MapaSelectorUbicacion = ({ lat, lng, onSelect, altura = '240px' }: MapaSelectorProps) => {
+export const MapaSelectorUbicacion = ({ lat, lng, onSelect, altura = '240px', soloLectura = false, etiqueta = 'recojo' }: MapaSelectorProps) => {
   const centro: [number, number] = lat !== null && lng !== null ? [lat, lng] : CENTRO_LA_PAZ;
 
   const usarMiUbicacion = () => {
@@ -84,8 +86,8 @@ export const MapaSelectorUbicacion = ({ lat, lng, onSelect, altura = '240px' }: 
 
   return (
     <div className="space-y-2">
-      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-text-muted">
-        <span>Haz clic en el mapa para marcar el punto exacto de recojo.</span>
+      {!soloLectura && <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-text-muted">
+        <span>Haz clic en el mapa para marcar el punto de {etiqueta}.</span>
         <button
           type="button"
           onClick={usarMiUbicacion}
@@ -93,7 +95,7 @@ export const MapaSelectorUbicacion = ({ lat, lng, onSelect, altura = '240px' }: 
         >
           📍 Usar mi ubicación actual
         </button>
-      </div>
+      </div>}
       <div
         className="relative z-0 overflow-hidden rounded-xl border border-border bg-surface-elevated"
         style={{ height: altura, width: '100%' }}
@@ -101,7 +103,7 @@ export const MapaSelectorUbicacion = ({ lat, lng, onSelect, altura = '240px' }: 
         <MapContainer center={centro} zoom={14} scrollWheelZoom style={{ height: '100%', width: '100%' }}>
           <ResizeMap />
           <Recenter center={centro} />
-          <ClickHandler onPick={onSelect} />
+          {!soloLectura && <ClickHandler onPick={onSelect} />}
           <TileLayer
             attribution='&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">OpenStreetMap</a>'
             url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
@@ -132,6 +134,8 @@ export const MapaSelectorUbicacion = ({ lat, lng, onSelect, altura = '240px' }: 
 interface MapaRecojosListaProps {
   recojos: RecojoDetalle[];
   altura?: string;
+  soloLectura?: boolean;
+  etiqueta?: string;
 }
 
 export const MapaRecojosLista = ({ recojos, altura = '420px' }: MapaRecojosListaProps) => {

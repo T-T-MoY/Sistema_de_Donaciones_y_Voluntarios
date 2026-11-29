@@ -1141,12 +1141,13 @@ export const donacionRepository = {
     const r = await pool.query(`
       SELECT
         a.id_asignacion,
-        a.donacion_id,
+        a.donacion_id, a.solicitud_ayuda_id,
         d.codigo AS donacion_codigo,
         a.beneficiario_usuario_id,
         (u.nombre || ' ' || u.apellido) AS beneficiario_nombre,
         d.tipo_donacion,
         COALESCE(da.nombre_producto, dm.nombre_material) AS nombre_item,
+        (SELECT COALESCE(SUM(ay.cantidad),0) FROM apoya_a ay WHERE ay.id_asignacion=a.id_asignacion AND ay.estado<>'Entregada') AS cantidad_reservada,
         a.cantidad AS cantidad_asignada,
         COALESCE(e.entregada, 0) AS cantidad_entregada,
         GREATEST(a.cantidad - COALESCE(e.entregada, 0), 0) AS cantidad_pendiente,
@@ -1182,6 +1183,8 @@ export const donacionRepository = {
       beneficiario_nombre: String(x.beneficiario_nombre),
       tipo_donacion: x.tipo_donacion as 'ALIMENTO' | 'MATERIAL',
       nombre_item: (x.nombre_item as string | null) ?? null,
+      cantidad_reservada: numReq(x.cantidad_reservada),
+      solicitud_ayuda_id: num(x.solicitud_ayuda_id),
       cantidad_asignada: numReq(x.cantidad_asignada),
       cantidad_entregada: numReq(x.cantidad_entregada),
       cantidad_pendiente: numReq(x.cantidad_pendiente),
@@ -1227,6 +1230,12 @@ export const donacionRepository = {
     }));
   },
 
+  async reservadoParaAyudas(client: Db, asignacion: number, excluirApoyo?: number): Promise<number> {
+    const r = await client.query(`SELECT COALESCE(SUM(cantidad),0) AS total FROM apoya_a
+      WHERE id_asignacion=$1 AND estado <> 'Entregada' AND id_apoyo IS DISTINCT FROM $2::int`, [asignacion, excluirApoyo ?? null]);
+    return Number(r.rows[0].total);
+  },
+
   async cantidadEntregadaAsignacion(client: Db, idAsignacion: number): Promise<number> {
     const r = await client.query(
       `SELECT COALESCE(SUM(cantidad), 0) AS total
@@ -1239,7 +1248,7 @@ export const donacionRepository = {
 
   async registrarEntrega(
     client: Db,
-    p: { id_asignacion: number; cantidad: number; lugar_entrega: string; observaciones: string | null; usuario_id: number }
+    p: { id_asignacion: number; cantidad: number; lugar_entrega: string; observaciones: string | null; usuario_id: number; id_apoyo?: number; fecha_entrega?: string }
   ): Promise<number> {
     const asignacion = await client.query(
       `SELECT a.id_asignacion, a.donacion_id, a.cantidad, a.estado, d.tipo_donacion
@@ -1253,7 +1262,8 @@ export const donacionRepository = {
     if (!['ALIMENTO', 'MATERIAL'].includes(String(a.tipo_donacion))) throw new Error('Solo se pueden entregar bienes físicos.');
 
     const yaEntregada = await this.cantidadEntregadaAsignacion(client, p.id_asignacion);
-    const pendiente = Math.round((Number(a.cantidad) - yaEntregada) * 100) / 100;
+    const reservado = await this.reservadoParaAyudas(client,p.id_asignacion,p.id_apoyo);
+    const pendiente = Math.round((Number(a.cantidad) - yaEntregada - reservado) * 100) / 100;
     if (p.cantidad > pendiente + 0.00001) throw new Error(`La cantidad supera lo pendiente de entregar (${pendiente}).`);
 
     const partidas = await client.query(
@@ -1266,9 +1276,9 @@ export const donacionRepository = {
     if (p.cantidad > disponible + 0.00001) throw new Error(`Inventario insuficiente. Disponible: ${disponible}.`);
 
     const cabecera = await client.query(
-      `INSERT INTO entrega_donacion (lugar_entrega, responsable_usuario_id, observaciones)
-       VALUES ($1, $2, $3) RETURNING id_entrega`,
-      [p.lugar_entrega, p.usuario_id, p.observaciones]
+      `INSERT INTO entrega_donacion (lugar_entrega, responsable_usuario_id, observaciones,fecha_entrega)
+       VALUES ($1, $2, $3, COALESCE($4::date, (now() AT TIME ZONE 'America/La_Paz')::date) + (now() AT TIME ZONE 'America/La_Paz')::time) RETURNING id_entrega`,
+      [p.lugar_entrega, p.usuario_id, p.observaciones,p.fecha_entrega ?? null]
     );
     const idEntrega = Number(cabecera.rows[0].id_entrega);
 

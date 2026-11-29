@@ -21,11 +21,25 @@ export const ayudaApi = {
     (await api.get<CatalogosAyuda>(`${base}/catalogos`)).data,
   fichas: async () =>
     (await api.get<FichaBeneficiario[]>(`${base}/beneficiarios`)).data,
-  guardarFicha: async (id: number | null, d: FichaDatos) =>
+  guardarFicha: async (
+    id: number | null,
+    d: FichaDatos,
+    idSolicitudAsociar?: number,
+  ) =>
     (
       await (id
-        ? api.put<FichaBeneficiario>(`${base}/beneficiarios/${id}`, d)
-        : api.post<FichaBeneficiario>(`${base}/beneficiarios`, d))
+        ? api.put<FichaBeneficiario>(
+            `${base}/beneficiarios/${id}?id_solicitud_asociar=${
+              idSolicitudAsociar || ''
+            }`,
+            d,
+          )
+        : api.post<FichaBeneficiario>(
+            `${base}/beneficiarios?id_solicitud_asociar=${
+              idSolicitudAsociar || ''
+            }`,
+            d,
+          ))
     ).data,
   solicitudes: async () =>
     (await api.get<SolicitudAyuda[]>(`${base}/solicitudes`)).data,
@@ -42,8 +56,10 @@ export const ayudaApi = {
     d: {
       estado: string;
       observaciones: string;
+      documentos: Record<string,string>;
       revisada: boolean;
       evaluada: boolean;
+      es_campana: boolean;
       version: number;
     },
   ) =>

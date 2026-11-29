@@ -969,6 +969,7 @@ export const donacionService = {
       const asig = await repo.bloquearAsignacion(c, id);
       if (!asig) throw new AppError('Asignación no encontrada.', 404);
       if (asig.estado === 'CANCELADA') throw new AppError('La asignación ya fue cancelada.', 409);
+      if (await repo.reservadoParaAyudas(c,id)) throw new AppError('Hay ayudas pendientes vinculadas. Modifica su asignación antes de cancelar.',409);
       const entregado = await repo.cantidadEntregadaAsignacion(c, id);
       if (entregado > 0) {
         throw new AppError('No se puede cancelar una asignación que ya tiene entregas registradas. Primero debe anularse cada salida correspondiente.', 409);

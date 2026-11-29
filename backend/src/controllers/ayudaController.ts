@@ -16,10 +16,28 @@ export const ayudaController = {
   crearFicha: manejar(async (req, res) => {
     res
       .status(201)
-      .json(await s.guardarFicha(await actor(req), null, req.body));
+      .json(
+        await s.guardarFicha(
+          await actor(req),
+          null,
+          req.body,
+          req.query.id_solicitud_asociar
+            ? Number(req.query.id_solicitud_asociar)
+            : undefined,
+        ),
+      );
   }),
   editarFicha: manejar(async (req, res) => {
-    res.json(await s.guardarFicha(await actor(req), req.params.id, req.body));
+    res.json(
+      await s.guardarFicha(
+        await actor(req),
+        req.params.id,
+        req.body,
+        req.query.id_solicitud_asociar
+          ? Number(req.query.id_solicitud_asociar)
+          : undefined,
+      ),
+    );
   }),
   solicitudes: manejar(async (req, res) => {
     res.json(await s.solicitudes(await actor(req)));

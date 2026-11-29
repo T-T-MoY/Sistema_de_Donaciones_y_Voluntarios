@@ -38,6 +38,8 @@ test(
           '01_schema.sql',
           '02_inserts.sql',
           '08_solicitudes_actividades.sql',
+          '11_gestion_ayudas.sql',
+          'migraciones/07_beneficiario_documentos_foto.sql',
         ])
           await seed.query(
             fs.readFileSync(
@@ -121,8 +123,10 @@ test(
         .toISOString()
         .slice(0, 10);
       await pool.query(
-        `UPDATE campana SET fecha_inicio=$1::date-1,fecha_fin=$1::date+30 WHERE id_campana=1`,
-        [today],
+        "UPDATE actividad SET estado='Cancelada' WHERE id_actividad=2",
+      );
+      await pool.query(
+        'UPDATE asignacion_donacion SET beneficiario_usuario_id=3 WHERE id_asignacion=2',
       );
       const ficha = (await req('/ayudas/beneficiarios', admin)).data.find(
         (f) => f.id_usuario === 3,
@@ -424,6 +428,24 @@ test(
         },
       );
       await t.test(
+        'exige aceptar individualmente los adjuntos antes de aprobar',
+        async () => {
+          const r = await req(
+            `/ayudas/solicitudes/${solicitud.id_solicitud}/evaluaciones`,
+            admin,
+            'POST',
+            {
+              estado: 'Aprobada',
+              observaciones: 'Documentación pendiente de revisión.',
+              revisada: true,
+              evaluada: true,
+              version: solicitud.version,
+            },
+          );
+          assert.equal(r.status, 400);
+        },
+      );
+      await t.test(
         'aprueba una vez y preserva evaluaciones; impide editar después',
         async () => {
           const r = await req(
@@ -432,6 +454,7 @@ test(
             'POST',
             {
               estado: 'Aprobada',
+              documentos: { [adjunto.id_adjunto]: 'Aceptado' },
               observaciones: 'Documentación completa y necesidad validada.',
               revisada: true,
               evaluada: true,
@@ -455,11 +478,17 @@ test(
         },
       );
       await t.test(
-        'asocia campaña vigente; rechaza campaña no disponible y duplicados',
+        'asocia actividad y asignación de inventario; rechaza actividades canceladas y duplicados',
         async () => {
           const d = {
             id_solicitud: solicitud.id_solicitud,
-            id_campana: 2,
+            id_actividad: 2,
+            cantidad: 1,
+            unidad: 'KG',
+            lugar_entrega: 'Centro de entrega',
+            latitud: -16.5,
+            longitud: -68.15,
+            id_asignacion: 2,
             tipo_apoyo: 'Canasta familiar',
             descripcion: 'Entrega de una canasta alimentaria completa.',
             responsable_id: 1,
@@ -470,13 +499,17 @@ test(
             400,
           );
           assert.equal(
-            (await req('/ayudas/apoyos', rosa, 'POST', { ...d, id_campana: 1 }))
-              .status,
+            (
+              await req('/ayudas/apoyos', rosa, 'POST', {
+                ...d,
+                id_actividad: 1,
+              })
+            ).status,
             403,
           );
           const r = await req('/ayudas/apoyos', admin, 'POST', {
             ...d,
-            id_campana: 1,
+            id_actividad: 1,
           });
           assert.equal(r.status, 201, JSON.stringify(r.data));
           apoyo = r.data;
@@ -486,7 +519,7 @@ test(
             (
               await req('/ayudas/apoyos', admin, 'POST', {
                 ...d,
-                id_campana: 1,
+                id_actividad: 1,
               })
             ).status,
             400,
@@ -542,6 +575,17 @@ test(
         },
       );
       await t.test(
+        'protege la reserva de la ayuda frente a otra entrega de Donaciones',
+        async () => {
+          const r = await req('/donaciones/entregas', admin, 'POST', {
+            id_asignacion: 2,
+            cantidad: 20,
+            lugar_entrega: 'Centro de entrega',
+          });
+          assert.equal(r.status, 409, JSON.stringify(r.data));
+        },
+      );
+      await t.test(
         'confirma una sola vez ante concurrencia y mantiene historial del beneficiario',
         async () => {
           const body = { ...apoyo, estado: 'Entregada', fecha_entrega: today };
@@ -553,6 +597,12 @@ test(
           apoyo = results.find((r) => r.status === 200).data;
           assert.equal(apoyo.historial.length, 3);
           assert.equal(apoyo.fecha_entrega, today);
+          assert.ok(apoyo.id_entrega);
+          const salida = await pool.query(
+            'SELECT SUM(cantidad) AS cantidad FROM inventario_destino WHERE id_entrega=$1 AND id_asignacion=2',
+            [apoyo.id_entrega],
+          );
+          assert.equal(Number(salida.rows[0].cantidad), 1);
           assert.equal(
             (await req(`/ayudas/apoyos/${apoyo.id_apoyo}`, admin, 'PUT', apoyo))
               .status,
@@ -656,6 +706,29 @@ test(
               .evidencias.length,
             5,
           );
+        },
+      );
+      await t.test(
+        'adjunta y descarga el acta PDF aunque ya existan cinco fotografías',
+        async () => {
+          const pdf = Buffer.from('%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF');
+          const r = await subirFoto(
+            admin,
+            apoyo.id_apoyo,
+            pdf,
+            'application/pdf',
+          );
+          assert.equal(r.status, 201, JSON.stringify(r.data));
+          const acta = r.data.evidencias.find(
+            (e) => e.mime === 'application/pdf',
+          );
+          assert.ok(acta);
+          const descarga = await fetch(
+            `${base}/ayudas/evidencias/${acta.id_evidencia}`,
+            { headers: { Authorization: 'Bearer ' + rosa } },
+          );
+          assert.equal(descarga.status, 200);
+          assert.deepEqual(Buffer.from(await descarga.arrayBuffer()), pdf);
         },
       );
       await t.test(

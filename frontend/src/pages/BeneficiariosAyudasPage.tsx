@@ -41,7 +41,7 @@ export default function BeneficiariosAyudasPage() {
     [apoyos, setApoyos] = useState<ApoyoAyuda[]>([]);
   const [catalogos, setCatalogos] = useState<CatalogosAyuda>({
     tipos_ayuda: [],
-    campanas: [],
+    actividades: [], asignaciones: [], campanas: [],
     responsables: [],
     usuarios: [],
   });
@@ -211,7 +211,7 @@ export default function BeneficiariosAyudasPage() {
               aria-labelledby={`ayudas-tab-${tab}`}
             >
               {tab === 'beneficiarios' && (
-                <BeneficiariosTab
+                <BeneficiariosTab solicitudes={solicitudes} apoyos={apoyos}
                   fichas={fichas}
                   catalogos={catalogos}
                   admin={acceso.admin}

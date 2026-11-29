@@ -1,3 +1,6 @@
+import type { PoolClient } from 'pg';
+import { donacionRepository } from '../repositories/donacionRepository';
+import { coordenadas } from '../validators/ayudaValidator';
 import bcrypt from 'bcrypt';
 import { createHash } from 'crypto';
 import { ayudaRepository as repo } from '../repositories/ayudaRepository';
@@ -36,6 +39,113 @@ function pendiente(estado: string) {
     );
 }
 
+async function guardarDetalleEntrega(
+  c: PoolClient,
+  id: number,
+  beneficiario: number,
+  solicitud: number,
+  b: Record<string, unknown>,
+  actor: number,
+  confirmar: boolean,
+  actividadAnterior?: number,
+) {
+  const actividad = idPositivo(b.id_actividad);
+  const actividadValida = await c.query(
+    `SELECT 1 FROM actividad WHERE id_actividad=$1
+    AND (estado IN ('Planificada','En_Curso') OR id_actividad=$2)
+    AND (solicitud_ayuda_id IS NULL OR solicitud_ayuda_id=$3) FOR SHARE`,
+    [actividad, actividadAnterior ?? null, solicitud],
+  );
+  if (!actividadValida.rowCount)
+    throw new AppError(
+      'Selecciona una actividad disponible para esta solicitud.',
+      400,
+    );
+  if (
+    !/^\d{1,12}(?:\.\d{1,2})?$/.test(String(b.cantidad)) ||
+    Number(b.cantidad) <= 0
+  )
+    throw new AppError(
+      'Ingresa una cantidad positiva con hasta dos decimales.',
+      400,
+    );
+  const cantidad = Number(b.cantidad);
+  let unidad = texto(b.unidad, 'Unidad', 1, 30);
+  const lugar = texto(b.lugar_entrega, 'Lugar de entrega', 3, 180);
+  const punto = coordenadas(b);
+  if (punto.latitud == null || punto.longitud == null)
+    throw new AppError('Marca el punto de entrega en el mapa.', 400);
+  const asignacion =
+    b.id_asignacion == null ? null : idPositivo(b.id_asignacion);
+  let entrega = null;
+  if (asignacion) {
+    const { rows } = await c.query(
+      `SELECT a.cantidad, u.codigo AS unidad FROM asignacion_donacion a
+      JOIN donacion d ON d.id_donacion=a.donacion_id
+      LEFT JOIN detalle_alimento da USING(id_donacion) LEFT JOIN detalle_material dm USING(id_donacion)
+      JOIN unidad_medida u ON u.id_unidad=COALESCE(da.unidad_medida_id,dm.unidad_medida_id)
+      WHERE a.id_asignacion=$1 AND a.beneficiario_usuario_id=$2 AND a.estado='ACTIVA'
+      AND (a.solicitud_ayuda_id IS NULL OR a.solicitud_ayuda_id=$3) FOR UPDATE OF a`,
+      [asignacion, beneficiario, solicitud],
+    );
+    if (!rows.length)
+      throw new AppError(
+        'Selecciona una asignación activa del beneficiario para esta solicitud.',
+        409,
+      );
+    unidad = rows[0].unidad;
+    const utilizada = await donacionRepository.cantidadEntregadaAsignacion(
+      c,
+      asignacion,
+    );
+    const reservada = await donacionRepository.reservadoParaAyudas(
+      c,
+      asignacion,
+      id,
+    );
+    if (
+      cantidad >
+      Number((Number(rows[0].cantidad) - utilizada - reservada).toFixed(2))
+    )
+      throw new AppError('La cantidad supera el saldo de la asignación.', 409);
+    if (confirmar) {
+      try {
+        entrega = await donacionRepository.registrarEntrega(c, {
+          id_asignacion: asignacion,
+          cantidad,
+          lugar_entrega: lugar,
+          observaciones: `Apoyo AYU-${String(id).padStart(6, '0')}`,
+          usuario_id: actor,
+          id_apoyo: id,
+          fecha_entrega: String(b.fecha_entrega),
+        });
+      } catch (e) {
+        if (
+          e instanceof Error &&
+          e.message.startsWith('Inventario insuficiente')
+        )
+          throw new AppError(e.message, 409);
+        throw e;
+      }
+    }
+  }
+  await c.query(
+    `UPDATE apoya_a SET id_actividad=$2,cantidad=$3,unidad=$4,lugar_entrega=$5,
+    latitud=$6,longitud=$7,id_asignacion=$8,id_entrega=$9 WHERE id_apoyo=$1`,
+    [
+      id,
+      actividad,
+      cantidad,
+      unidad,
+      lugar,
+      punto.latitud,
+      punto.longitud,
+      asignacion,
+      entrega,
+    ],
+  );
+}
+
 export const ayudaService = {
   async acceso(id: unknown) {
     const actorId = idPositivo(id);
@@ -60,6 +170,10 @@ export const ayudaService = {
   async catalogos(a: ActorAyuda) {
     return {
       tipos_ayuda: TIPOS_AYUDA,
+      actividades: a.admin ? await repo.actividades() : [],
+      asignaciones: a.admin
+        ? await donacionRepository.listarEntregasPendientes()
+        : [],
       campanas: a.admin ? await repo.campanas() : [],
       responsables: a.admin ? await repo.responsables() : [],
       usuarios: a.admin ? await repo.usuariosDisponibles() : [],
@@ -68,7 +182,12 @@ export const ayudaService = {
   async fichas(a: ActorAyuda) {
     return repo.fichas(a.admin ? null : a.id);
   },
-  async guardarFicha(a: ActorAyuda, id: unknown, body: unknown) {
+  async guardarFicha(
+    a: ActorAyuda,
+    id: unknown,
+    body: unknown,
+    idSolicitudAsociar?: number,
+  ) {
     const b = objeto(body);
     const nueva = id === null;
     if (nueva) admin(a);
@@ -100,10 +219,13 @@ export const ayudaService = {
           'Esta cuenta ya tiene una ficha de beneficiario.',
           409,
         );
-      const d = validarFicha({
-        ...b,
-        estado: a.admin ? b.estado : actual.estado,
-      });
+      const d = validarFicha(
+        {
+          ...b,
+          estado: a.admin ? b.estado : actual.estado,
+        },
+        nueva,
+      );
       if (!a.admin) {
         if (b.estado !== undefined && b.estado !== actual.estado)
           throw new AppError(
@@ -140,6 +262,19 @@ export const ayudaService = {
         a.admin && d.estado !== 'Pendiente' ? a.id : null,
         nueva,
       );
+      if (idSolicitudAsociar) {
+        const { rowCount } = await c.query(
+          `UPDATE solicitud_ayuda SET beneficiario_usuario_id = $1
+          WHERE id_solicitud = $2
+          AND (SELECT count(*)::int FROM apoya_a WHERE id_solicitud = $2) = 0`,
+          [usuarioId, idSolicitudAsociar],
+        );
+        if (rowCount === 0)
+          throw new AppError(
+            'La solicitud seleccionada no existe o ya tiene un apoyo vinculado.',
+            409,
+          );
+      }
       return usuarioId;
     });
     return repo.ficha(guardado);
@@ -208,6 +343,7 @@ export const ayudaService = {
       5,
       2000,
     );
+    const esCampana = b.es_campana === true;
     if (b.revisada !== true || b.evaluada !== true)
       throw new AppError(
         'Confirma que revisaste y evaluaste la solicitud.',
@@ -228,6 +364,29 @@ export const ayudaService = {
           'Verifica al beneficiario y activa su cuenta antes de aprobar la ayuda.',
           400,
         );
+      const documentos = await repo.adjuntos(sid, c);
+      const revisiones = objeto(b.documentos ?? {});
+      for (const doc of documentos) {
+        const revision = opcion(
+          revisiones[doc.id_adjunto] ?? doc.revision,
+          ['Pendiente', 'Aceptado', 'Corregir', 'Rechazado'],
+          'Revisión del documento',
+        );
+        if (
+          estado === 'Aprobada' &&
+          !esCampana &&
+          revision !== 'Aceptado'
+        )
+          throw new AppError(
+            'Acepta cada documento antes de aprobar la solicitud.',
+            400,
+          );
+        if (revision !== doc.revision)
+          await c.query(
+            'UPDATE solicitud_ayuda_adjunto SET revision=$2,revisado_por=$3,revisado_en=now() WHERE id_adjunto=$1',
+            [doc.id_adjunto, revision, a.id],
+          );
+      }
       await repo.evaluar(c, sid, a.id, estado, observaciones);
     });
     return this.detalleSolicitud(a, sid);
@@ -248,24 +407,19 @@ export const ayudaService = {
     admin(a);
     const b = objeto(body),
       sid = idPositivo(b.id_solicitud),
-      cid = idPositivo(b.id_campana),
+      cid = idPositivo(b.id_actividad),
       d = validarApoyo(b);
     const id = await repo.transaccion(async (c) => {
       const s = existe(await repo.solicitud(sid, c));
       if (s.estado !== 'Aprobada')
         throw new AppError(
-          'Solo se puede asociar una campaña a solicitudes aprobadas.',
+          'Solo se puede asociar una actividad a solicitudes aprobadas.',
           409,
         );
       const f = existe(await repo.ficha(s.beneficiario_usuario_id, c));
       if (f.estado !== 'Verificado' || f.estado_cuenta !== 'Activo')
         throw new AppError(
           'El beneficiario debe estar verificado y activo.',
-          400,
-        );
-      if (!(await repo.campanas(c, cid)).length)
-        throw new AppError(
-          'La campaña no está activa o está fuera de sus fechas.',
           400,
         );
       if (
@@ -281,6 +435,15 @@ export const ayudaService = {
         cid,
         d,
         a.id,
+      );
+      await guardarDetalleEntrega(
+        c,
+        id,
+        s.beneficiario_usuario_id,
+        sid,
+        b,
+        a.id,
+        false,
       );
       await repo.evento(
         c,
@@ -307,6 +470,9 @@ export const ayudaService = {
       estado === 'Entregada'
         ? fecha(b.fecha_entrega, 'Fecha real de entrega')
         : null;
+    const firma = b.firma_recepcion
+      ? texto(String(b.firma_recepcion), 'Firma de recepción', 1, 150)
+      : null;
     if (estado !== 'Entregada' && b.fecha_entrega)
       throw new AppError(
         'Una ayuda pendiente o preparada no puede tener fecha de entrega.',
@@ -347,7 +513,17 @@ export const ayudaService = {
           'La entrega no puede ser anterior a la asignación.',
           400,
         );
-      await repo.actualizarApoyo(c, aid, d, estado, entrega);
+      await guardarDetalleEntrega(
+        c,
+        aid,
+        actual.beneficiario_usuario_id,
+        actual.id_solicitud,
+        b,
+        a.id,
+        estado === 'Entregada',
+        actual.id_actividad,
+      );
+      await repo.actualizarApoyo(c, aid, d, estado, entrega, firma);
       await repo.evento(
         c,
         aid,
@@ -410,9 +586,13 @@ export const ayudaService = {
         400,
       );
     const bytes = foto.buffer;
-    const mime =
-      bytes.subarray(0, 3).toString('hex') === 'ffd8ff' &&
-      bytes.subarray(-2).toString('hex') === 'ffd9'
+    const pdf =
+      bytes.toString('ascii', 0, 5) === '%PDF-' &&
+      bytes.subarray(-1024).includes(Buffer.from('%%EOF'));
+    const mime = pdf
+      ? 'application/pdf'
+      : bytes.subarray(0, 3).toString('hex') === 'ffd8ff' &&
+          bytes.subarray(-2).toString('hex') === 'ffd9'
         ? 'image/jpeg'
         : bytes.subarray(0, 8).toString('hex') === '89504e470d0a1a0a' &&
             bytes.subarray(-8, -4).toString() === 'IEND'
@@ -423,7 +603,10 @@ export const ayudaService = {
             ? 'image/webp'
             : null;
     if (!mime || foto.mimetype !== mime)
-      throw new AppError('La imagen no es un JPG, PNG o WEBP válido.', 400);
+      throw new AppError(
+        'Selecciona un PDF escaneado o una imagen JPG, PNG o WEBP válida.',
+        400,
+      );
     const detalle =
       descripcion === undefined || descripcion === ''
         ? ''
@@ -433,14 +616,21 @@ export const ayudaService = {
       'evidencia';
     await repo.transaccion(async (c) => {
       const apoyo = existe(await repo.apoyo(aid, c));
-      if (apoyo.estado !== 'Entregada')
+      if (
+        apoyo.estado !== 'Entregada' &&
+        !(pdf && apoyo.estado === 'Preparada')
+      )
         throw new AppError(
           'Confirma primero la entrega para adjuntar su evidencia.',
           409,
         );
-      if ((await repo.evidencias(aid, c)).length >= 5)
+      if (
+        (await repo.evidencias(aid, c)).filter(
+          (e) => (e.mime === 'application/pdf') === pdf,
+        ).length >= 5
+      )
         throw new AppError(
-          'La entrega ya tiene el máximo de 5 fotografías.',
+          'Se admiten cinco archivos por tipo de evidencia.',
           400,
         );
       const guardada = await repo.guardarEvidencia(c, aid, a.id, {
@@ -459,8 +649,8 @@ export const ayudaService = {
         c,
         aid,
         a.id,
-        'Entregada',
-        `Evidencia fotográfica adjuntada: ${nombre}${detalle ? ' — ' + detalle : ''}`,
+        apoyo.estado,
+        `${pdf ? 'Constancia escaneada' : 'Evidencia fotográfica'} adjuntada: ${nombre}${detalle ? ' — ' + detalle : ''}`,
       );
     });
     return this.detalleApoyo(a, aid);

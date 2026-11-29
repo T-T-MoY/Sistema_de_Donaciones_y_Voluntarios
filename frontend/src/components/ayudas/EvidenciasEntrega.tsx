@@ -50,6 +50,8 @@ function FotoGuardada({ foto }: { foto: EvidenciaEntrega }) {
             Reintentar
           </button>
         </div>
+      ) : url && foto.mime === 'application/pdf' ? (
+        <p className="p-4 text-sm font-semibold">Constancia escaneada · PDF</p>
       ) : url ? (
         <a
           href={url}
@@ -85,7 +87,7 @@ function FotoGuardada({ foto }: { foto: EvidenciaEntrega }) {
             download={foto.nombre}
             className="inline-block text-xs font-bold text-primary underline"
           >
-            Descargar imagen
+            Descargar archivo
           </a>
         )}
       </figcaption>
@@ -141,15 +143,17 @@ export default function EvidenciasEntrega({
     }
   }
   const evidencias = apoyo.evidencias || [];
+  const fotos = evidencias.filter((e) => e.mime !== 'application/pdf').length;
+  const documentos = evidencias.length - fotos;
+  const permiteFoto = apoyo.estado === 'Entregada' && fotos < 5;
+  const permitePdf = documentos < 5;
   return (
     <Panel
-      titulo="Evidencia fotográfica de entrega"
-      descripcion="Adjunta una fotografía que documente la ayuda entregada. El beneficiario también podrá consultarla."
+      titulo="Constancias y fotografías de entrega"
+      descripcion="Adjunta el documento escaneado en PDF desde la preparación. Al confirmar la entrega también puedes agregar fotografías."
     >
-      {apoyo.estado !== 'Entregada' ? (
-        <Aviso>
-          Confirma la entrega para habilitar la carga de su fotografía.
-        </Aviso>
+      {apoyo.estado === 'Pendiente' ? (
+        <Aviso>Prepara la entrega para adjuntar la constancia.</Aviso>
       ) : (
         <>
           {evidencias.length ? (
@@ -160,23 +164,28 @@ export default function EvidenciasEntrega({
             </div>
           ) : (
             <p className="text-sm text-text-muted">
-              Todavía no se adjuntaron fotografías a esta entrega.
+              Todavía no se adjuntaron archivos a esta entrega.
             </p>
           )}
-          {admin && evidencias.length < 5 && (
+          {admin && (permiteFoto || permitePdf) && (
             <form
               onSubmit={guardar}
               className="space-y-4 rounded-xl border border-dashed border-border-strong p-4 sm:p-5"
             >
               <Campo
-                titulo="Fotografía de la entrega"
-                ayuda="JPG, PNG o WEBP. Máximo 5 MB por imagen y 5 fotografías por entrega."
+                titulo="Archivo de entrega"
+                ayuda="Hasta 5 PDF y 5 fotografías por entrega, de hasta 5 MB cada uno."
               >
                 <input
                   key={inputKey}
                   className={claseInput}
                   type="file"
-                  accept="image/jpeg,image/png,image/webp"
+                  accept={[
+                    ...(permitePdf ? ['application/pdf'] : []),
+                    ...(permiteFoto
+                      ? ['image/jpeg', 'image/png', 'image/webp']
+                      : []),
+                  ].join(',')}
                   required
                   disabled={subiendo}
                   onChange={(e) => {
@@ -184,14 +193,17 @@ export default function EvidenciasEntrega({
                     setError('');
                     if (
                       f &&
-                      (!['image/jpeg', 'image/png', 'image/webp'].includes(
-                        f.type,
-                      ) ||
+                      (!(f.type === 'application/pdf'
+                        ? permitePdf
+                        : permiteFoto &&
+                          ['image/jpeg', 'image/png', 'image/webp'].includes(
+                            f.type,
+                          )) ||
                         f.size > 5242880 ||
                         f.size === 0)
                     ) {
                       setError(
-                        'Selecciona una imagen JPG, PNG o WEBP de hasta 5 MB.',
+                        'Selecciona un archivo del tipo permitido de hasta 5 MB.',
                       );
                       setFoto(null);
                       e.target.value = '';
@@ -201,7 +213,7 @@ export default function EvidenciasEntrega({
                   }}
                 />
               </Campo>
-              {preview && (
+              {preview && foto?.type !== 'application/pdf' && (
                 <div className="rounded-xl border border-border bg-surface p-3">
                   <p className="mb-2 text-xs font-bold text-text-muted">
                     Vista previa · {foto?.name}
@@ -220,7 +232,7 @@ export default function EvidenciasEntrega({
                   />
                 </div>
               )}
-              <Campo titulo="Descripción de la fotografía (opcional)">
+              <Campo titulo="Descripción del archivo (opcional)">
                 <textarea
                   className={claseInput}
                   maxLength={500}
@@ -252,14 +264,14 @@ export default function EvidenciasEntrega({
                   className={btnPrimario}
                   disabled={!foto || subiendo}
                 >
-                  {subiendo ? 'Guardando fotografía…' : 'Guardar evidencia'}
+                  {subiendo ? 'Guardando archivo…' : 'Guardar evidencia'}
                 </button>
               </div>
             </form>
           )}
-          {admin && evidencias.length >= 5 && (
+          {admin && !permiteFoto && !permitePdf && (
             <p className="text-sm text-text-muted">
-              Esta entrega tiene el máximo de 5 fotografías.
+              Se alcanzó el límite de archivos para este estado de entrega.
             </p>
           )}
         </>
