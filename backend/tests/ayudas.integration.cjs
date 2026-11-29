@@ -1,4 +1,4 @@
-/* Ejecutar desde backend: node --test -r ts-node/register tests/ayudas.integration.cjs
+/* Ejecutar desde backend: node -r ts-node/register tests/ayudas.integration.cjs
  * Crea y elimina exclusivamente una base efímera i5_test_<pid>_<timestamp>.
  * No escribe en la base configurada de la aplicación.
  */
@@ -37,9 +37,7 @@ test(
         for (const file of [
           '01_schema.sql',
           '02_inserts.sql',
-          '03_gestion_voluntarios.sql',
-          '04_beneficiarios_ayudas.sql',
-          '05_evidencias_entrega.sql',
+          '08_solicitudes_actividades.sql',
         ])
           await seed.query(
             fs.readFileSync(
@@ -51,7 +49,7 @@ test(
           fs.readFileSync(
             path.resolve(
               __dirname,
-              '../../database/04_beneficiarios_ayudas.sql',
+              '../../database/migraciones/04_beneficiarios_ayudas.sql',
             ),
             'utf8',
           ),
@@ -59,6 +57,7 @@ test(
       } finally {
         await seed.end();
       }
+      process.env.DATABASE_URL = '';
       process.env.DB_NAME = database;
       const app = require('../src/app').default;
       pool = require('../src/config/database').pool;

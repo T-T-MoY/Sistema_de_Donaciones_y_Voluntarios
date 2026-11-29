@@ -11,6 +11,7 @@ import type {
   ActividadCrearDTO,
   ActividadActualizarDTO,
   ParticipacionItem,
+  ResultadoRevisionSolicitudActividad,
   RegistroAsistenciaDTO,
 } from '../models/campanaModel';
 
@@ -51,13 +52,17 @@ export const campanaRepository = {
       LEFT JOIN LATERAL (
         SELECT COUNT(ac.id_actividad) AS total_actividades
         FROM actividad_campana ac
-        WHERE ac.id_campana = c.id_campana
+        JOIN actividad a ON a.id_actividad = ac.id_actividad
+        WHERE ac.id_campana = c.id_campana AND a.estado <> 'Cancelada'
       ) act ON TRUE
       LEFT JOIN LATERAL (
         SELECT COUNT(DISTINCT p.id_voluntario) AS total_voluntarios
         FROM actividad_campana ac2
+        JOIN actividad a2 ON a2.id_actividad = ac2.id_actividad
         JOIN participa p ON p.id_actividad = ac2.id_actividad
-        WHERE ac2.id_campana = c.id_campana AND p.estado <> 'Cancelado'
+        WHERE ac2.id_campana = c.id_campana 
+          AND a2.estado <> 'Cancelada' 
+          AND p.estado IN ('Inscrito', 'Confirmado', 'Asistio', 'No_Asistio')
       ) vol ON TRUE
       WHERE 1=1
     `;
@@ -121,13 +126,17 @@ export const campanaRepository = {
       LEFT JOIN LATERAL (
         SELECT COUNT(ac.id_actividad) AS total_actividades
         FROM actividad_campana ac
-        WHERE ac.id_campana = c.id_campana
+        JOIN actividad a ON a.id_actividad = ac.id_actividad
+        WHERE ac.id_campana = c.id_campana AND a.estado <> 'Cancelada'
       ) act ON TRUE
       LEFT JOIN LATERAL (
         SELECT COUNT(DISTINCT p.id_voluntario) AS total_voluntarios
         FROM actividad_campana ac2
+        JOIN actividad a2 ON a2.id_actividad = ac2.id_actividad
         JOIN participa p ON p.id_actividad = ac2.id_actividad
-        WHERE ac2.id_campana = c.id_campana AND p.estado <> 'Cancelado'
+        WHERE ac2.id_campana = c.id_campana 
+          AND a2.estado <> 'Cancelada' 
+          AND p.estado IN ('Inscrito', 'Confirmado', 'Asistio', 'No_Asistio')
       ) vol ON TRUE
       WHERE c.id_campana = $1
     `;
@@ -254,7 +263,8 @@ export const campanaRepository = {
       LEFT JOIN LATERAL (
         SELECT COUNT(p.id_participacion) AS inscritos
         FROM participa p
-        WHERE p.id_actividad = a.id_actividad AND p.estado <> 'Cancelado'
+        WHERE p.id_actividad = a.id_actividad
+          AND p.estado IN ('Inscrito', 'Confirmado', 'Asistio', 'No_Asistio')
       ) p_count ON TRUE
       WHERE 1=1
     `;
@@ -290,7 +300,7 @@ export const campanaRepository = {
     // Adjuntar campañas asociadas y participación del usuario si corresponde
     for (const act of rows) {
       const campanasRes = await pool.query(
-        `SELECT c.id_campana, c.nombre 
+        `SELECT c.id_campana, c.nombre, c.estado 
          FROM actividad_campana ac 
          JOIN campana c ON c.id_campana = ac.id_campana 
          WHERE ac.id_actividad = $1`,
@@ -308,7 +318,7 @@ export const campanaRepository = {
              p.asistio, p.estado, p.observaciones, p.horas_acreditadas,
              to_char(p.fecha_asistencia, 'YYYY-MM-DD"T"HH24:MI:SS') AS fecha_asistencia
            FROM participa p
-           WHERE p.id_actividad = $1 AND p.id_voluntario = $2`,
+           WHERE p.id_actividad = $1 AND p.id_voluntario = $2 AND p.estado <> 'Cancelado'`,
           [act.id_actividad, filtros.usuario_id]
         );
         act.mi_participacion = miPartRes.rows.length > 0 ? miPartRes.rows[0] : null;
@@ -344,7 +354,8 @@ export const campanaRepository = {
       LEFT JOIN LATERAL (
         SELECT COUNT(p.id_participacion) AS inscritos
         FROM participa p
-        WHERE p.id_actividad = a.id_actividad AND p.estado <> 'Cancelado'
+        WHERE p.id_actividad = a.id_actividad
+          AND p.estado IN ('Inscrito', 'Confirmado', 'Asistio', 'No_Asistio')
       ) p_count ON TRUE
       WHERE a.id_actividad = $1
     `;
@@ -353,7 +364,7 @@ export const campanaRepository = {
     const act = rows[0];
 
     const campanasRes = await pool.query(
-      `SELECT c.id_campana, c.nombre 
+      `SELECT c.id_campana, c.nombre, c.estado 
        FROM actividad_campana ac 
        JOIN campana c ON c.id_campana = ac.id_campana 
        WHERE ac.id_actividad = $1`,
@@ -371,7 +382,7 @@ export const campanaRepository = {
            p.asistio, p.estado, p.observaciones, p.horas_acreditadas,
            to_char(p.fecha_asistencia, 'YYYY-MM-DD"T"HH24:MI:SS') AS fecha_asistencia
          FROM participa p
-         WHERE p.id_actividad = $1 AND p.id_voluntario = $2`,
+         WHERE p.id_actividad = $1 AND p.id_voluntario = $2 AND p.estado <> 'Cancelado'`,
         [act.id_actividad, usuarioId]
       );
       act.mi_participacion = miPartRes.rows.length > 0 ? miPartRes.rows[0] : null;
@@ -513,18 +524,140 @@ export const campanaRepository = {
   async inscribirVoluntario(idActividad: number, idUsuario: number, observaciones?: string): Promise<ParticipacionItem> {
     const query = `
       INSERT INTO participa (id_voluntario, id_actividad, estado, observaciones)
-      VALUES ($1, $2, 'Inscrito', $3)
+      VALUES ($1, $2, 'Pendiente', $3)
       ON CONFLICT (id_voluntario, id_actividad) 
-      DO UPDATE SET estado = 'Inscrito', observaciones = EXCLUDED.observaciones
+      DO UPDATE SET
+        estado = CASE
+          WHEN participa.estado IN ('Cancelado', 'Rechazado') THEN 'Pendiente'
+          ELSE participa.estado
+        END,
+        fecha_inscripcion = CASE
+          WHEN participa.estado IN ('Cancelado', 'Rechazado')
+            THEN (CURRENT_TIMESTAMP AT TIME ZONE 'America/La_Paz')
+          ELSE participa.fecha_inscripcion
+        END,
+        observaciones = EXCLUDED.observaciones
       RETURNING id_participacion
     `;
     const { rows } = await pool.query(query, [idUsuario, idActividad, observaciones ?? null]);
     return (await this.obtenerParticipacionPorId(rows[0].id_participacion))!;
   },
 
+  async listarSolicitudesActividades(): Promise<ParticipacionItem[]> {
+    const { rows } = await pool.query(`
+      SELECT
+        p.id_participacion,
+        p.id_voluntario,
+        (u.nombre || ' ' || u.apellido) AS voluntario_nombre,
+        u.correo AS voluntario_correo,
+        u.telefono AS voluntario_telefono,
+        p.id_actividad,
+        a.nombre AS actividad_nombre,
+        to_char(a.fecha, 'YYYY-MM-DD') AS actividad_fecha,
+        a.lugar AS actividad_lugar,
+        to_char(a.hora_inicio, 'HH24:MI') AS actividad_hora_inicio,
+        to_char(a.hora_fin, 'HH24:MI') AS actividad_hora_fin,
+        a.max_voluntarios AS actividad_cupo_maximo,
+        GREATEST(
+          a.max_voluntarios - (
+            SELECT COUNT(*)::int
+            FROM participa ocupada
+            WHERE ocupada.id_actividad = a.id_actividad
+              AND ocupada.estado IN ('Inscrito', 'Confirmado', 'Asistio', 'No_Asistio')
+          ),
+          0
+        ) AS actividad_cupos_disponibles,
+        to_char(p.fecha_inscripcion, 'YYYY-MM-DD"T"HH24:MI:SS') AS fecha_inscripcion,
+        p.asistio,
+        p.estado,
+        p.observaciones,
+        p.horas_acreditadas,
+        to_char(p.fecha_asistencia, 'YYYY-MM-DD"T"HH24:MI:SS') AS fecha_asistencia,
+        p.marcado_por_usuario_id
+      FROM participa p
+      JOIN usuario u ON u.id_usuario = p.id_voluntario
+      JOIN actividad a ON a.id_actividad = p.id_actividad
+      WHERE p.estado = 'Pendiente'
+      ORDER BY p.fecha_inscripcion ASC
+    `);
+    return rows;
+  },
+
+  async revisarSolicitudActividad(
+    idParticipacion: number,
+    estado: 'Confirmado' | 'Rechazado'
+  ): Promise<ResultadoRevisionSolicitudActividad> {
+    const client = await pool.connect();
+    try {
+      await client.query('BEGIN');
+      const solicitud = await client.query(
+        `SELECT p.estado, p.id_actividad, a.max_voluntarios, a.estado AS estado_actividad,
+                EXISTS (
+                  SELECT 1
+                  FROM actividad_campana ac
+                  JOIN campana c ON c.id_campana = ac.id_campana
+                  WHERE ac.id_actividad = a.id_actividad
+                    AND c.estado IN ('Finalizada', 'Cancelada')
+                ) AS campana_cerrada
+         FROM participa p
+         JOIN actividad a ON a.id_actividad = p.id_actividad
+         WHERE p.id_participacion = $1
+         FOR UPDATE OF a, p`,
+        [idParticipacion]
+      );
+
+      if (!solicitud.rowCount) {
+        await client.query('ROLLBACK');
+        return { tipo: 'no_encontrada' };
+      }
+
+      const fila = solicitud.rows[0];
+      if (fila.estado !== 'Pendiente') {
+        await client.query('ROLLBACK');
+        return { tipo: 'no_pendiente' };
+      }
+
+      if (estado === 'Confirmado') {
+        if (
+          fila.estado_actividad === 'Finalizada' ||
+          fila.estado_actividad === 'Cancelada' ||
+          fila.campana_cerrada
+        ) {
+          await client.query('ROLLBACK');
+          return { tipo: 'actividad_cerrada' };
+        }
+        const ocupacion = await client.query(
+          `SELECT COUNT(*)::int AS inscritos
+           FROM participa
+           WHERE id_actividad = $1
+             AND estado IN ('Inscrito', 'Confirmado', 'Asistio', 'No_Asistio')`,
+          [fila.id_actividad]
+        );
+        if (Number(ocupacion.rows[0].inscritos) >= Number(fila.max_voluntarios)) {
+          await client.query('ROLLBACK');
+          return { tipo: 'sin_cupos' };
+        }
+      }
+
+      await client.query(
+        `UPDATE participa SET estado = $1 WHERE id_participacion = $2`,
+        [estado, idParticipacion]
+      );
+      await client.query('COMMIT');
+      const participacion = await this.obtenerParticipacionPorId(idParticipacion);
+      if (!participacion) return { tipo: 'no_encontrada' };
+      return { tipo: 'actualizada', participacion };
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    } finally {
+      client.release();
+    }
+  },
+
   async desinscribirVoluntario(idActividad: number, idUsuario: number): Promise<boolean> {
     const { rowCount } = await pool.query(
-      `UPDATE participa SET estado = 'Cancelado' WHERE id_actividad = $1 AND id_voluntario = $2 AND asistio = FALSE`,
+      `DELETE FROM participa WHERE id_actividad = $1 AND id_voluntario = $2 AND asistio = FALSE`,
       [idActividad, idUsuario]
     );
     return Boolean(rowCount && rowCount > 0);
@@ -577,6 +710,7 @@ export const campanaRepository = {
       FROM participa p
       JOIN usuario u ON u.id_usuario = p.id_voluntario
       WHERE p.id_actividad = $1
+        AND p.estado IN ('Inscrito', 'Confirmado', 'Asistio', 'No_Asistio')
       ORDER BY p.fecha_inscripcion ASC
     `;
     const { rows } = await pool.query(query, [idActividad]);
@@ -612,7 +746,7 @@ export const campanaRepository = {
     return rows;
   },
 
-  async registrarAsistencia(idParticipacion: number, data: RegistroAsistenciaDTO, marcadoPorId: number): Promise<ParticipacionItem> {
+  async registrarAsistencia(idParticipacion: number, data: RegistroAsistenciaDTO, marcadoPorId: number): Promise<ParticipacionItem | null> {
     const estado = data.estado ?? (data.asistio ? 'Asistio' : 'No_Asistio');
     const horas = data.asistio ? (data.horas_acreditadas ?? 2) : 0;
     const query = `
@@ -625,6 +759,7 @@ export const campanaRepository = {
         fecha_asistencia = CASE WHEN $1 = TRUE THEN (CURRENT_TIMESTAMP AT TIME ZONE 'America/La_Paz') ELSE NULL END,
         marcado_por_usuario_id = $5
       WHERE id_participacion = $6
+        AND estado IN ('Inscrito', 'Confirmado', 'Asistio', 'No_Asistio')
       RETURNING id_participacion
     `;
     const { rows } = await pool.query(query, [
@@ -635,6 +770,7 @@ export const campanaRepository = {
       marcadoPorId,
       idParticipacion,
     ]);
-    return (await this.obtenerParticipacionPorId(rows[0].id_participacion))!;
+    if (!rows[0]) return null;
+    return this.obtenerParticipacionPorId(rows[0].id_participacion);
   },
 };

@@ -34,7 +34,7 @@ Las cuentas beneficiarias ven únicamente su ficha, sus solicitudes y sus apoyos
 
 ## Base de datos
 
-La migración `database/04_beneficiarios_ayudas.sql` es aditiva y repetible. No altera las tablas anteriores ni reinicializa sus datos. Añade:
+La migración `database/migraciones/04_beneficiarios_ayudas.sql` es aditiva y repetible. No altera las tablas anteriores ni reinicializa sus datos. Añade:
 
 | Tabla | Contenido |
 |---|---|
@@ -46,10 +46,10 @@ La migración `database/04_beneficiarios_ayudas.sql` es aditiva y repetible. No 
 | `solicitud_ayuda_adjunto` | Documentos privados |
 | `apoyo_evidencia` | Fotos privadas de entregas, descripción, autor, fecha y hash para evitar duplicados |
 
-En una instalación nueva, Docker ejecuta el script después de los anteriores. En una base ya creada, ejecutar desde la raíz:
+En una instalación nueva, el esquema inicial ya incluye estas tablas. En una base ya creada, ejecutar desde la raíz:
 
 ```powershell
-docker compose exec -T db psql -U admin -d bd_donaciones_voluntariado -v ON_ERROR_STOP=1 -f /docker-entrypoint-initdb.d/04_beneficiarios_ayudas.sql
+docker compose exec -T db psql -U admin -d bd_donaciones_voluntariado -v ON_ERROR_STOP=1 -f /docker-entrypoint-initdb.d/migraciones/04_beneficiarios_ayudas.sql
 ```
 
 En este entorno la migración ya fue aplicada. El respaldo previo está en `backend/storage/backups/antes-iteracion5.dump`. No es necesario borrar el volumen ni repetir los scripts iniciales.
@@ -57,7 +57,7 @@ En este entorno la migración ya fue aplicada. El respaldo previo está en `back
 La fotografía de entrega se incorpora con la migración aditiva `05_evidencias_entrega.sql`, también aplicada en este entorno. En otras bases existentes, después de la migración 04:
 
 ```powershell
-docker compose exec -T db psql -U admin -d bd_donaciones_voluntariado -v ON_ERROR_STOP=1 -f /docker-entrypoint-initdb.d/05_evidencias_entrega.sql
+docker compose exec -T db psql -U admin -d bd_donaciones_voluntariado -v ON_ERROR_STOP=1 -f /docker-entrypoint-initdb.d/migraciones/05_evidencias_entrega.sql
 ```
 
 ## API
@@ -92,7 +92,7 @@ Los errores siguen `{ "error": "mensaje" }`. Las mutaciones devuelven el registr
 ```powershell
 cd backend
 npm run build
-node --test -r ts-node/register tests/ayudas.integration.cjs
+node -r ts-node/register tests/ayudas.integration.cjs
 cd ../frontend
 npm run build
 ```

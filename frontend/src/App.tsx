@@ -30,6 +30,7 @@ import SolicitarRecuperacion from './pages/SolicitarRecuperacion';
 import ResetPassword from './pages/ResetPassword';
 
 import VoluntariosLayout from './components/voluntarios/layout/VoluntariosLayout';
+import VoluntariosIndexRedirect from './components/voluntarios/layout/VoluntariosIndexRedirect';
 import RutasPorRol from './components/guards/RutasPorRol';
 
 import SolicitudesPage from './pages/voluntarios/SolicitudesPage';
@@ -37,6 +38,7 @@ import SeguimientoPage from './pages/voluntarios/SeguimientoPage';
 import DisponibilidadEquipoPage from './pages/voluntarios/DisponibilidadEquipoPage';
 import AsistenciaPage from './pages/voluntarios/AsistenciaPage';
 import MiDisponibilidadPage from './pages/voluntarios/MiDisponibilidadPage';
+import ReportesNotificacionesPage from './pages/ReportesNotificacionesPage';
 
 
 function App() {
@@ -63,6 +65,10 @@ function App() {
             <Route path="/beneficios" element={<BeneficiariosAyudasPage />} />
             <Route path="/campanas" element={<CampanasPage />} />
 
+            <Route element={<RutasPorRol roles={['Administrador', 'Admin', 'Coordinador', 'Donante', 'Voluntario', 'Beneficiario']} />}>
+              <Route path="/reportes" element={<ReportesNotificacionesPage />} />
+            </Route>
+
             {/* SECCIÓN 5: MI DISPONIBILIDAD (Voluntario / Coordinador) */}
             <Route element={<RutasPorRol roles={['Voluntario', 'Empleado', 'Coordinador']} />}>
               <Route path="/mi-disponibilidad" element={<MiDisponibilidadPage />} />
@@ -70,9 +76,14 @@ function App() {
 
             {/* ITERACIÓN 4: GESTIÓN DE VOLUNTARIOS */}
             <Route path="/voluntarios" element={<VoluntariosLayout />}>
-              {/* Administrador */}
-              <Route element={<RutasPorRol roles={['Administrador']} />}>
+              <Route index element={<VoluntariosIndexRedirect />} />
+              {/* Solicitudes: administrador o coordinador */}
+              <Route element={<RutasPorRol roles={['Administrador', 'Admin', 'Coordinador']} />}>
                 <Route path="solicitudes" element={<SolicitudesPage />} />
+              </Route>
+
+              {/* Seguimiento general: administrador */}
+              <Route element={<RutasPorRol roles={['Administrador', 'Admin']} />}>
                 <Route path="seguimiento" element={<SeguimientoPage />} />
               </Route>
 

@@ -18,13 +18,39 @@ export type MetodoPago = (typeof METODOS_PAGO)[number];
 export const MONEDAS = ['BOB', 'USD'] as const;
 export type Moneda = (typeof MONEDAS)[number];
 
+export const TAMANOS_CARGA = ['PEQUENO', 'MEDIANO', 'GRANDE_PESADO'] as const;
+export type TamanoCarga = (typeof TAMANOS_CARGA)[number];
+
+export const TIPOS_TRANSPORTE_RECOJO = [
+  'TRANSPORTE_PROPIO',
+  'BICICLETA',
+  'SCOOTER',
+  'MINIBUS_CORTO',
+  'MINIBUS_LARGO',
+  'TRUFI',
+  'TAXI',
+  'CAMION',
+  'OTRO',
+] as const;
+export type TipoTransporteRecojo = (typeof TIPOS_TRANSPORTE_RECOJO)[number];
+
+export const TRANSPORTES_SIN_COSTO: readonly TipoTransporteRecojo[] = [
+  'TRANSPORTE_PROPIO',
+  'BICICLETA',
+  'SCOOTER',
+];
+
+export const FINANCIADO_POR = ['NINGUNO', 'DONANTE', 'ASOCIACION'] as const;
+export type FinanciadoPor = (typeof FINANCIADO_POR)[number];
+
+export const ESTADOS_RECOJO = ['PENDIENTE', 'EN_CAMINO', 'RECOGIDA', 'ENTREGADA_ALMACEN'] as const;
+export type EstadoRecojo = (typeof ESTADOS_RECOJO)[number];
+
 export type Modalidad = 'ONLINE' | 'PRESENCIAL';
 export type EstadoAsignacion = 'ACTIVA' | 'CANCELADA';
 
-/** Nombres canónicos de rol (idénticos a los del JWT). No se crean alias. */
 export type RolCanonico = 'Administrador' | 'Donante' | 'Voluntario' | 'Beneficiario';
 
-/** Usuario autenticado, tomado SIEMPRE del JWT (nunca del body). */
 export interface ActorDonacion {
   id_usuario: number;
   rol: RolCanonico;
@@ -32,9 +58,6 @@ export interface ActorDonacion {
   nombre: string;
 }
 
-// ---------------------------------------------------------------------------
-// Catálogos
-// ---------------------------------------------------------------------------
 export interface UnidadMedida {
   id_unidad: number;
   codigo: string;
@@ -48,9 +71,42 @@ export interface CategoriaDonacion {
   tipo: 'ALIMENTO' | 'MATERIAL';
 }
 
+export interface EstanteAlmacen {
+  id_estante: number;
+  codigo: string;
+  nombre: string;
+  pasillo: string;
+  nivel: string;
+  tipo_permitido: 'ALIMENTO' | 'MATERIAL' | 'TODOS';
+  capacidad_ref: string | null;
+  activo: boolean;
+}
+
+export interface TarifaTransporteBolivia {
+  tipo: TipoTransporteRecojo;
+  etiqueta: string;
+  tarifa_sugerida_bob: number;
+  sin_costo: boolean;
+  nota: string;
+}
+
+export const TARIFAS_TRANSPORTE_BOLIVIA: readonly TarifaTransporteBolivia[] = [
+  { tipo: 'TRANSPORTE_PROPIO', etiqueta: 'Transporte propio del voluntario', tarifa_sugerida_bob: 0, sin_costo: true, nota: 'Sin pasaje (aporte voluntario)' },
+  { tipo: 'BICICLETA', etiqueta: 'Bicicleta', tarifa_sugerida_bob: 0, sin_costo: true, nota: 'Sin pasaje (cargas livianas)' },
+  { tipo: 'SCOOTER', etiqueta: 'Scooter', tarifa_sugerida_bob: 0, sin_costo: true, nota: 'Sin pasaje (cargas livianas)' },
+  { tipo: 'MINIBUS_CORTO', etiqueta: 'Minibús (tramo corto)', tarifa_sugerida_bob: 3.0, sin_costo: false, nota: 'Tarifa estándar La Paz / El Alto: 3,00 Bs por tramo' },
+  { tipo: 'MINIBUS_LARGO', etiqueta: 'Minibús (tramo largo)', tarifa_sugerida_bob: 3.5, sin_costo: false, nota: 'Tramo largo: 3,50 Bs por tramo' },
+  { tipo: 'TRUFI', etiqueta: 'Trufi', tarifa_sugerida_bob: 3.5, sin_costo: false, nota: 'Tarifa referencial: 3,50 Bs' },
+  { tipo: 'TAXI', etiqueta: 'Taxi / Radiotaxi', tarifa_sugerida_bob: 15.0, sin_costo: false, nota: 'Tarifa según distancia y bulto' },
+  { tipo: 'CAMION', etiqueta: 'Camión / Camioneta de carga', tarifa_sugerida_bob: 50.0, sin_costo: false, nota: 'Recomendado para donaciones grandes o pesadas' },
+  { tipo: 'OTRO', etiqueta: 'Otro transporte público', tarifa_sugerida_bob: 3.0, sin_costo: false, nota: 'Especificar en observaciones' },
+];
+
 export interface CatalogosDonacion {
   categorias: CategoriaDonacion[];
   unidades: UnidadMedida[];
+  estantes: EstanteAlmacen[];
+  tarifas_transporte: readonly TarifaTransporteBolivia[];
   monedas: readonly Moneda[];
   metodos_pago: readonly MetodoPago[];
   estados_material: readonly EstadoMaterial[];
@@ -58,21 +114,35 @@ export interface CatalogosDonacion {
   estados_donacion: readonly EstadoDonacion[];
 }
 
-// ---------------------------------------------------------------------------
-// Entrada (lo que llega por HTTP, ya normalizado por el validador)
-// ---------------------------------------------------------------------------
+export interface RecojoInputNormalizado {
+  voluntario_usuario_id: number | null;
+  direccion_recojo: string;
+  latitud: number | null;
+  longitud: number | null;
+  descripcion_carga: string;
+  tamano_carga: TamanoCarga;
+  tipo_transporte: TipoTransporteRecojo;
+  costo_transporte_bob: number;
+  financiado_por: FinanciadoPor;
+  estado_recojo: EstadoRecojo;
+  observaciones: string | null;
+}
+
 export interface DonacionNormalizada {
   tipo_donacion: TipoDonacion;
   cantidad: number;
   descripcion: string | null;
   campana_id: number | null;
-  // ALIMENTO / MATERIAL
+  es_anonima: boolean;
+  ingresar_almacen?: boolean;
+  id_estante?: number | null;
+  posicion_detalle?: string | null;
+  recojo?: RecojoInputNormalizado | null;
   categoria_id?: number;
   unidad_medida_id?: number;
-  nombre_item?: string | null; // nombre_producto | nombre_material
-  fecha_vencimiento?: string; // YYYY-MM-DD (alimento)
+  nombre_item?: string | null;
+  fecha_vencimiento?: string;
   estado_material?: EstadoMaterial;
-  // ECONOMICO
   monto?: number;
   moneda_codigo?: Moneda;
   metodo_pago?: MetodoPago;
@@ -90,25 +160,53 @@ export interface FiltrosDonacion {
   q?: string;
   page?: number;
   limit?: number;
-  /** Solo donaciones con saldo > 0 y no vencidas (para asignar). */
   asignables?: boolean;
-  /** false = excluir ANULADA cuando no se filtra por estado (reportes). */
   incluirAnuladas?: boolean;
-  /** Fecha de hoy (AAAA-MM-DD, hora Bolivia); la fija el servicio. */
   hoy?: string;
 }
 
-// ---------------------------------------------------------------------------
-// Salida
-// ---------------------------------------------------------------------------
+export interface RecojoDetalle {
+  id_recojo: number;
+  id_donacion: number;
+  donacion_codigo?: string;
+  voluntario_usuario_id: number | null;
+  voluntario_nombre: string | null;
+  direccion_recojo: string;
+  latitud: number | null;
+  longitud: number | null;
+  descripcion_carga: string;
+  tamano_carga: TamanoCarga;
+  tipo_transporte: TipoTransporteRecojo;
+  costo_transporte_bob: number;
+  financiado_por: FinanciadoPor;
+  estado_recojo: EstadoRecojo;
+  fecha_recojo: string | null;
+  observaciones: string | null;
+  donante_nombre?: string | null;
+  tipo_donacion?: TipoDonacion;
+}
+
+export interface GastoRecojoItem {
+  id_gasto: number;
+  id_recojo: number;
+  id_donacion: number;
+  donacion_codigo: string;
+  voluntario_usuario_id: number | null;
+  voluntario_nombre: string | null;
+  monto_bob: number;
+  descripcion: string;
+  fecha_gasto: string;
+}
+
 export interface DonacionListaItem {
   id_donacion: number;
   codigo: string;
   tipo_donacion: TipoDonacion;
   modalidad: Modalidad;
+  es_anonima: boolean;
   cantidad: number;
   cantidad_recibida: number;
-  unidad: string | null; // código de unidad o moneda
+  unidad: string | null;
   categoria: string | null;
   descripcion: string | null;
   fecha_donacion: string;
@@ -119,9 +217,11 @@ export interface DonacionListaItem {
   donante_usuario_id: number | null;
   donante_nombre: string | null;
   voluntario_usuario_id: number | null;
+  voluntario_nombre?: string | null;
+  tiene_recojo?: boolean;
+  estado_recojo?: EstadoRecojo | null;
   cantidad_asignada: number | null;
   saldo: number | null;
-  /** Solo para el rol Beneficiario: lo asignado a él. */
   cantidad_beneficiario: number | null;
 }
 
@@ -156,18 +256,17 @@ export interface DonacionDetalle extends DonacionListaItem {
   voluntario_nombre: string | null;
   motivo_anulacion: string | null;
   fecha_anulacion: string | null;
-  // alimento / material
   categoria_id: number | null;
   nombre_item: string | null;
   unidad_medida_id: number | null;
   unidad_nombre: string | null;
   fecha_vencimiento: string | null;
   estado_material: EstadoMaterial | null;
-  // economico
   monto: number | null;
   moneda_codigo: Moneda | null;
   metodo_pago: MetodoPago | null;
   referencia_pago: string | null;
+  recojo: RecojoDetalle | null;
   asignaciones: AsignacionItem[];
   comprobante: ComprobanteItem | null;
 }
@@ -193,6 +292,18 @@ export interface DonanteBusqueda {
   correo: string;
   telefono: string | null;
   estado: string;
+  direccion: string | null;
+  ubi_latitud: number | null;
+  ubi_longitud: number | null;
+}
+
+export interface VoluntarioRecojo {
+  id_usuario: number;
+  nombre: string;
+  apellido: string;
+  correo: string;
+  telefono: string | null;
+  disponibilidad: string;
 }
 
 export interface BeneficiarioAsignable {
@@ -220,10 +331,10 @@ export interface ResumenReporte {
   total_donaciones: number;
   por_tipo: { tipo: TipoDonacion; cantidad_donaciones: number }[];
   por_estado: { estado: EstadoDonacion; cantidad_donaciones: number }[];
-  /** Montos por moneda; NUNCA se suman monedas distintas. */
   economico: { moneda: string; registrado: number; asignado: number; saldo: number }[];
-  /** Bienes por unidad de medida (alimentos y materiales). */
   bienes: { tipo: 'ALIMENTO' | 'MATERIAL'; unidad: string; registrado: number; asignado: number; saldo: number }[];
+  gastos_recojo_bob: number;
+  gastos_recojo: GastoRecojoItem[];
 }
 
 export interface ReporteDonaciones {
@@ -233,8 +344,6 @@ export interface ReporteDonaciones {
   generado_en: string;
 }
 
-
-/** Asignación de bienes con saldo pendiente de entrega física. */
 export interface EntregaPendienteItem {
   id_asignacion: number;
   donacion_id: number;

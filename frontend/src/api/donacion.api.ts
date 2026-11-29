@@ -1,13 +1,5 @@
-/**
- * ============================================================================
- * ARCHIVO: donacion.api.ts
- * LLAMADAS HTTP del módulo Gestión de Donaciones.
- * Usa el cliente central (api/client.ts: baseURL + Bearer token).
- * ============================================================================
- */
-
 import axios from 'axios';
-import api from './client';
+import api, { API_URL } from './client';
 import type {
   AsignacionItem,
   AuditoriaItem,
@@ -20,12 +12,16 @@ import type {
   DonanteBusqueda,
   EntregaPendienteItem,
   EntregaHistorialItem,
+  EstadoRecojo,
+  EstanteAlmacen,
   FiltrosDonacion,
+  GastoRecojoItem,
   Paginado,
+  RecojoDetalle,
   ReporteDonaciones,
+  VoluntarioRecojo,
 } from '../types/donacion.types';
 
-/** Quita filtros vacíos antes de enviarlos como query string. */
 const limpiar = (obj: object): Record<string, string | number> => {
   const salida: Record<string, string | number> = {};
   Object.entries(obj).forEach(([k, v]) => {
@@ -34,7 +30,6 @@ const limpiar = (obj: object): Record<string, string | number> => {
   return salida;
 };
 
-/** Error del backend normalizado: mensaje principal + lista de errores de campo. */
 export interface ErrorApi {
   mensaje: string;
   errores: string[];
@@ -55,13 +50,45 @@ export const leerError = (err: unknown): ErrorApi => {
 };
 
 export interface InventarioItem {
-  id_inventario: number; id_donacion: number; donacion_codigo: string; id_recepcion: number;
-  tipo_item: string; nombre_item: string | null; cantidad_ingresada: number; cantidad_disponible: number;
-  unidad: string; ubicacion: string; estado: string; fecha_ingreso: string; destinado: number;
+  id_inventario: number;
+  id_donacion: number;
+  donacion_codigo: string;
+  id_recepcion: number;
+  tipo_item: string;
+  nombre_item: string | null;
+  cantidad_ingresada: number;
+  cantidad_disponible: number;
+  unidad: string;
+  ubicacion: string;
+  id_estante: number | null;
+  posicion_detalle: string | null;
+  estante_codigo: string | null;
+  estante_nombre: string | null;
+  estante_pasillo: string | null;
+  estante_nivel: string | null;
+  estado: string;
+  fecha_ingreso: string;
+  destinado: number;
 }
 
 export const donacionApi = {
   inventario: async (): Promise<InventarioItem[]> => (await api.get('/donaciones/inventario')).data,
+
+  estantes: async (): Promise<EstanteAlmacen[]> => (await api.get('/donaciones/almacen/estantes')).data,
+
+  crearEstante: async (payload: {
+    codigo: string;
+    nombre: string;
+    pasillo: string;
+    nivel: string;
+    tipo_permitido: 'ALIMENTO' | 'MATERIAL' | 'TODOS';
+    capacidad_ref?: string;
+  }): Promise<EstanteAlmacen> => (await api.post('/donaciones/almacen/estantes', payload)).data,
+
+  reubicarInventario: async (
+    idInventario: number,
+    payload: { id_estante: number | null; posicion_detalle?: string | null }
+  ) => (await api.patch(`/donaciones/inventario/${idInventario}/ubicacion`, payload)).data,
 
   catalogos: async (): Promise<CatalogosDonacion> => (await api.get('/donaciones/catalogos')).data,
 
@@ -69,6 +96,39 @@ export const donacionApi = {
 
   buscarDonantes: async (q: string): Promise<DonanteBusqueda[]> =>
     (await api.get('/donaciones/donantes/buscar', { params: { q } })).data,
+
+  crearDonanteRapido: async (payload: {
+    nombre: string;
+    apellido: string;
+    correo: string;
+    telefono?: string;
+    direccion?: string;
+    ubi_latitud?: number | null;
+    ubi_longitud?: number | null;
+  }): Promise<{ mensaje: string; donante: DonanteBusqueda }> =>
+    (await api.post('/donaciones/donantes/rapido', payload)).data,
+
+  voluntariosRecojo: async (): Promise<VoluntarioRecojo[]> =>
+    (await api.get('/donaciones/voluntarios-recojo')).data,
+
+  listarRecojosMapa: async (): Promise<RecojoDetalle[]> =>
+    (await api.get('/donaciones/recojos')).data,
+
+  actualizarRecojo: async (
+    idDonacion: number,
+    payload: {
+      estado_recojo: EstadoRecojo;
+      voluntario_usuario_id?: number | null;
+      tipo_transporte?: string | null;
+      costo_transporte_bob?: number | null;
+      financiado_por?: string | null;
+      observaciones?: string | null;
+    }
+  ): Promise<{ mensaje: string; recojo: RecojoDetalle }> =>
+    (await api.patch(`/donaciones/${idDonacion}/recojo`, payload)).data,
+    
+  gastosRecojo: async (filtros?: { desde?: string; hasta?: string }): Promise<GastoRecojoItem[]> =>
+    (await api.get('/donaciones/gastos-recojo', { params: filtros ? limpiar(filtros) : {} })).data,
 
   beneficiariosAsignables: async (): Promise<BeneficiarioAsignable[]> =>
     (await api.get('/donaciones/beneficiarios-asignables')).data,
@@ -91,9 +151,11 @@ export const donacionApi = {
     )).data,
 
   subirFotos: async (id: number, files: File[]) => {
-    const data = new FormData(); files.forEach(file => data.append('fotos', file));
+    const data = new FormData();
+    files.forEach((file) => data.append('fotos', file));
     return (await api.post(`/donaciones/${id}/fotos`, data, { headers: { 'Content-Type': 'multipart/form-data' } })).data;
   },
+
   fotos: async (id: number) => (await api.get(`/donaciones/${id}/fotos`)).data,
 
   modificar: async (id: number, payload: Record<string, unknown>) =>
@@ -108,7 +170,10 @@ export const donacionApi = {
     (await api.get('/donaciones/asignables', { params: limpiar(filtros) })).data,
 
   registrarRecepcion: async (id: number, payload: Record<string, unknown>) =>
-    (await api.post<{ mensaje: string; id_recepcion: number; cantidad_recibida: number; cantidad_disponible: number; estado: 'ACEPTADA' | 'PARCIAL' | 'RECHAZADA' }>(`/donaciones/${id}/recepciones`, payload)).data,
+    (await api.post<{ mensaje: string; id_recepcion: number; cantidad_recibida: number; cantidad_disponible: number; estado: 'ACEPTADA' | 'PARCIAL' | 'RECHAZADA' }>(
+      `/donaciones/${id}/recepciones`,
+      payload
+    )).data,
 
   asignar: async (id: number, payload: Record<string, unknown>) =>
     (await api.post<{ mensaje: string; estado_donacion: string; saldo_restante: number }>(
@@ -142,6 +207,57 @@ export const donacionApi = {
 
   reporte: async (filtros: Partial<FiltrosDonacion>): Promise<ReporteDonaciones> =>
     (await api.get('/donaciones/reportes', { params: limpiar(filtros) })).data,
+
+  campanasPublicas: async (): Promise<CampanaResumen[]> =>
+    (await axios.get<CampanaResumen[]>(`${API_URL}/donaciones/publicas/campanas`)).data,
+
+  miUbicacion: async (): Promise<{
+    direccion: string | null;
+    ubi_latitud: number | null;
+    ubi_longitud: number | null;
+  }> => (await api.get('/donaciones/mi-ubicacion')).data,
+  registrarPublica: async (payload: {
+    monto: number;
+    moneda_codigo: 'BOB' | 'USD';
+    metodo_pago: 'QR' | 'TRANSFERENCIA' | 'DEPOSITO';
+    referencia_pago: string;
+    campana_id?: number | null;
+    descripcion?: string;
+    comprobante: File;
+  }) => {
+    const data = new FormData();
+    data.append('monto', String(payload.monto));
+    data.append('moneda_codigo', payload.moneda_codigo);
+    data.append('metodo_pago', payload.metodo_pago);
+    data.append('referencia_pago', payload.referencia_pago);
+    if (payload.campana_id) data.append('campana_id', String(payload.campana_id));
+    if (payload.descripcion) data.append('descripcion', payload.descripcion);
+    data.append('comprobante', payload.comprobante);
+    return (
+      await axios.post<{
+        mensaje: string;
+        donacion: {
+          id_donacion: number;
+          codigo: string;
+          tipo_donacion: 'ECONOMICO';
+          modalidad: 'ONLINE';
+          es_anonima: boolean;
+          cantidad: number;
+          monto: number;
+          moneda_codigo: 'BOB' | 'USD';
+          metodo_pago: 'QR' | 'TRANSFERENCIA' | 'DEPOSITO' | null;
+          referencia_pago: string | null;
+          descripcion: string | null;
+          fecha_donacion: string;
+          estado: 'REGISTRADA';
+          donante_nombre: string;
+        };
+        comprobante: ComprobanteItem;
+      }>(`${API_URL}/donaciones/publicas`, data, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      })
+    ).data;
+  },
 };
 
 export default donacionApi;

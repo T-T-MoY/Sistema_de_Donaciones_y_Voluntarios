@@ -204,7 +204,7 @@ export const disponibilidadEquipoRepository = {
       LEFT JOIN campana c ON c.id_campana = ac.id_campana
       WHERE p.id_voluntario = $1 
         AND a.fecha >= CURRENT_DATE
-        AND p.estado NOT IN ('Cancelado', 'No_Asistio')
+        AND p.estado IN ('Inscrito', 'Confirmado', 'Asistio')
         AND a.estado NOT IN ('Cancelada', 'Finalizada')
       ORDER BY a.fecha ASC, a.hora_inicio ASC;
     `;

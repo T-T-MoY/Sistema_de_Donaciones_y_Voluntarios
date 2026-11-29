@@ -2,8 +2,9 @@
  * ============================================================================
  * ARCHIVO: DonacionDetalleModal.tsx
  * COMPONENTE: Detalle de una donación (CU Consultar historial: paso "detalle").
- * Para el Administrador habilita Modificar, Anular y Asignar, además de la
- * cancelación de asignaciones y el historial de auditoría.
+ * Para el Administrador habilita Modificar, Anular, Recepción, Asignar y
+ * gestión de logística de recojo; para Voluntario habilita actualización de
+ * estado y logística del recojo.
  * ============================================================================
  */
 
@@ -13,6 +14,7 @@ import MotivoModal from './MotivoModal';
 import AsignarModal from './AsignarModal';
 import RecepcionModal from './RecepcionModal';
 import DonacionFormModal from './DonacionFormModal';
+import MapaRecojosLista from './MapaRecojo';
 import { EstadoAsignacionBadge, EstadoBadge } from './EstadoBadge';
 import { useToast } from '../../context/ToastContext';
 import donacionApi, { leerError } from '../../api/donacion.api';
@@ -23,12 +25,32 @@ import {
   ETIQUETA_ESTADO_MATERIAL,
   ETIQUETA_METODO_PAGO,
   ETIQUETA_TIPO,
+  ETIQUETA_ESTADO_RECOJO,
+  ETIQUETA_FINANCIADO,
+  ETIQUETA_TAMANO_CARGA,
+  ETIQUETA_TRANSPORTE,
   formatoCantidad,
   formatoFecha,
   formatoFechaHora,
 } from '../../utils/donacionFormat';
-import type { AuditoriaItem, DonacionDetalle, RolDonaciones } from '../../types/donacion.types';
-import { btnPeligroSuave, btnPrimario, btnSecundario, claseTituloSeccion } from './estilos';
+import { TRANSPORTES_SIN_COSTO } from '../../utils/donacionValidaciones';
+import type {
+  AuditoriaItem,
+  DonacionDetalle,
+  EstadoRecojo,
+  FinanciadoPor,
+  RolDonaciones,
+  TipoTransporteRecojo,
+  VoluntarioRecojo,
+} from '../../types/donacion.types';
+import {
+  btnPeligroSuave,
+  btnPrimario,
+  btnSecundario,
+  claseEtiqueta,
+  claseInput,
+  claseTituloSeccion,
+} from './estilos';
 
 interface Props {
   donacionId: number | null;
@@ -65,7 +87,17 @@ const DonacionDetalleModal = ({ donacionId, rol, onClose, onCambio }: Props) => 
   const [fotos, setFotos] = useState<Array<{ id_foto: number; nombre_original: string; src: string }>>([]);
 
   const esAdmin = rol === 'Administrador';
+  const esVoluntario = rol === 'Voluntario';
   const esBeneficiario = rol === 'Beneficiario';
+
+  const [actualizandoRecojo, setActualizandoRecojo] = useState(false);
+  const [voluntarios, setVoluntarios] = useState<VoluntarioRecojo[]>([]);
+  const [editRecojoAbierto, setEditRecojoAbierto] = useState(false);
+  const [recVolId, setRecVolId] = useState('');
+  const [recTransp, setRecTransp] = useState<TipoTransporteRecojo>('TRANSPORTE_PROPIO');
+  const [recCosto, setRecCosto] = useState('0');
+  const [recFinanciado, setRecFinanciado] = useState<FinanciadoPor>('NINGUNO');
+
   const hijoAbierto = editando || anulando || asignando || recibiendo || cancelando !== null;
 
   const cargar = useCallback(async (): Promise<void> => {
@@ -87,11 +119,13 @@ const DonacionDetalleModal = ({ donacionId, rol, onClose, onCambio }: Props) => 
       return;
     }
     try {
-      const lista = await donacionApi.fotos(donacionId) as Array<{ id_foto: number; nombre_original: string }>;
-      const imagenes = await Promise.all(lista.map(async f => {
-        const r = await api.get(`/donaciones/${donacionId}/fotos/${f.id_foto}`, { responseType: 'blob' });
-        return { id_foto: f.id_foto, nombre_original: f.nombre_original, src: URL.createObjectURL(r.data) };
-      }));
+      const lista = (await donacionApi.fotos(donacionId)) as Array<{ id_foto: number; nombre_original: string }>;
+      const imagenes = await Promise.all(
+        lista.map(async (f) => {
+          const r = await api.get(`/donaciones/${donacionId}/fotos/${f.id_foto}`, { responseType: 'blob' });
+          return { id_foto: f.id_foto, nombre_original: f.nombre_original, src: URL.createObjectURL(r.data) };
+        })
+      );
       setFotos(imagenes);
     } catch {
       setFotos([]);
@@ -103,11 +137,21 @@ const DonacionDetalleModal = ({ donacionId, rol, onClose, onCambio }: Props) => 
     setAuditoria(null);
     setErrorAccion('');
     setFotos([]);
+    setEditRecojoAbierto(false);
     if (donacionId !== null) {
       void cargar();
       void cargarFotos();
     }
   }, [donacionId, cargar, cargarFotos]);
+
+  useEffect(() => {
+    if (!detalle?.recojo || (!esAdmin && !esVoluntario)) return;
+    setRecVolId(detalle.recojo.voluntario_usuario_id ? String(detalle.recojo.voluntario_usuario_id) : '');
+    setRecTransp(detalle.recojo.tipo_transporte);
+    setRecCosto(String(detalle.recojo.costo_transporte_bob));
+    setRecFinanciado(detalle.recojo.financiado_por);
+    donacionApi.voluntariosRecojo().then(setVoluntarios).catch(() => setVoluntarios([]));
+  }, [detalle?.recojo, esAdmin, esVoluntario]);
 
   const trasCambio = (): void => {
     setAuditoria(null);
@@ -125,6 +169,42 @@ const DonacionDetalleModal = ({ donacionId, rol, onClose, onCambio }: Props) => 
       toastError(leerError(e).mensaje, 'No se pudo cargar el historial');
     } finally {
       setCargandoAud(false);
+    }
+  };
+
+  const cambiarEstadoRecojo = async (nuevoEstado: EstadoRecojo): Promise<void> => {
+    if (!detalle) return;
+    setActualizandoRecojo(true);
+    try {
+      await donacionApi.actualizarRecojo(detalle.id_donacion, { estado_recojo: nuevoEstado });
+      exito('Estado de recojo actualizado.', 'Recojo actualizado');
+      trasCambio();
+    } catch (e) {
+      toastError(leerError(e).mensaje, 'No se pudo actualizar el recojo');
+    } finally {
+      setActualizandoRecojo(false);
+    }
+  };
+
+  const guardarLogisticaRecojo = async (): Promise<void> => {
+    if (!detalle?.recojo) return;
+    setActualizandoRecojo(true);
+    try {
+      const sinCosto = TRANSPORTES_SIN_COSTO.includes(recTransp);
+      await donacionApi.actualizarRecojo(detalle.id_donacion, {
+        estado_recojo: detalle.recojo.estado_recojo,
+        voluntario_usuario_id: recVolId ? Number(recVolId) : null,
+        tipo_transporte: recTransp,
+        costo_transporte_bob: sinCosto ? 0 : Number(recCosto || 0),
+        financiado_por: sinCosto ? 'NINGUNO' : recFinanciado,
+      });
+      exito('Voluntario y transporte actualizados.', 'Recojo actualizado');
+      setEditRecojoAbierto(false);
+      trasCambio();
+    } catch (e) {
+      toastError(leerError(e).mensaje, 'No se pudo actualizar la logística');
+    } finally {
+      setActualizandoRecojo(false);
     }
   };
 
@@ -172,7 +252,6 @@ const DonacionDetalleModal = ({ donacionId, rol, onClose, onCambio }: Props) => 
     }
   };
 
-  // Reglas de habilitación de acciones (espejo de las del servidor)
   const asignacionesActivas = detalle?.asignaciones.filter((a) => a.estado === 'ACTIVA') ?? [];
   const cantidadPendienteRecepcion = detalle ? Math.max(0, detalle.cantidad - detalle.cantidad_recibida) : 0;
   const saldoDisponible = detalle?.saldo ?? 0;
@@ -200,12 +279,14 @@ const DonacionDetalleModal = ({ donacionId, rol, onClose, onCambio }: Props) => 
   const puedeAsignar = detalle ? detalle.estado !== 'ANULADA' && saldoDisponible > 0 : false;
 
   const unidad = detalle?.tipo_donacion === 'ECONOMICO' ? detalle.moneda_codigo : detalle?.unidad;
-  const explicacionEstado = detalle ? ({
-    REGISTRADA: 'La donación está registrada. La cantidad comprometida todavía debe recibirse y verificarse antes de poder asignarla.',
-    ASIGNADA_PARCIAL: 'Una parte de la cantidad comprometida ya fue asignada. Revisa el saldo disponible y la cantidad que aún falta recibir.',
-    ASIGNADA_TOTAL: 'Toda la cantidad comprometida ya tiene beneficiario asignado. Esto no significa que la entrega física o económica ya se haya completado.',
-    ANULADA: 'La donación fue anulada y ya no admite nuevas operaciones.',
-  } as const)[detalle.estado] : '';
+  const explicacionEstado = detalle
+    ? ({
+        REGISTRADA: 'La donación está registrada. La cantidad comprometida todavía debe recibirse y verificarse antes de poder asignarla.',
+        ASIGNADA_PARCIAL: 'Una parte de la cantidad comprometida ya fue asignada. Revisa el saldo disponible y la cantidad que aún falta recibir.',
+        ASIGNADA_TOTAL: 'Toda la cantidad comprometida ya tiene beneficiario asignado. Esto no significa que la entrega física o económica ya se haya completado.',
+        ANULADA: 'La donación fue anulada y ya no admite nuevas operaciones.',
+      } as const)[detalle.estado]
+    : '';
 
   return (
     <>
@@ -222,16 +303,44 @@ const DonacionDetalleModal = ({ donacionId, rol, onClose, onCambio }: Props) => 
               <button type="button" className={btnSecundario} onClick={onClose}>
                 Cerrar
               </button>
-              <button type="button" className={btnPeligroSuave} disabled={Boolean(motivoNoAnular)} aria-describedby={motivoNoAnular ? 'ayuda-anular-donacion' : undefined} title={motivoNoAnular || 'Anular esta donación'} onClick={() => setAnulando(true)}>
+              <button
+                type="button"
+                className={btnPeligroSuave}
+                disabled={Boolean(motivoNoAnular)}
+                aria-describedby={motivoNoAnular ? 'ayuda-anular-donacion' : undefined}
+                title={motivoNoAnular || 'Anular esta donación'}
+                onClick={() => setAnulando(true)}
+              >
                 Anular
               </button>
-              <button type="button" className={btnSecundario} disabled={Boolean(motivoNoRecepcion)} aria-describedby={motivoNoRecepcion ? 'ayuda-recepcion-donacion' : undefined} title={motivoNoRecepcion || 'Registrar una recepción verificada'} onClick={() => setRecibiendo(true)}>
+              <button
+                type="button"
+                className={btnSecundario}
+                disabled={Boolean(motivoNoRecepcion)}
+                aria-describedby={motivoNoRecepcion ? 'ayuda-recepcion-donacion' : undefined}
+                title={motivoNoRecepcion || 'Registrar una recepción verificada'}
+                onClick={() => setRecibiendo(true)}
+              >
                 Registrar recepción
               </button>
-              <button type="button" className={btnSecundario} disabled={!puedeAsignar} aria-describedby={!puedeAsignar ? 'ayuda-asignar-donacion' : undefined} title={!puedeAsignar ? (detalle.estado === 'ANULADA' ? 'La donación está anulada.' : 'No hay saldo recibido disponible para asignar.') : 'Reservar recursos para un beneficiario'} onClick={() => setAsignando(true)}>
+              <button
+                type="button"
+                className={btnSecundario}
+                disabled={!puedeAsignar}
+                aria-describedby={!puedeAsignar ? 'ayuda-asignar-donacion' : undefined}
+                title={!puedeAsignar ? (detalle.estado === 'ANULADA' ? 'La donación está anulada.' : 'No hay saldo recibido disponible para asignar.') : 'Reservar recursos para un beneficiario'}
+                onClick={() => setAsignando(true)}
+              >
                 Asignar a beneficiario
               </button>
-              <button type="button" className={btnPrimario} disabled={Boolean(motivoNoModificar)} aria-describedby={motivoNoModificar ? 'ayuda-modificar-donacion' : undefined} title={motivoNoModificar || 'Editar los datos de la donación'} onClick={() => setEditando(true)}>
+              <button
+                type="button"
+                className={btnPrimario}
+                disabled={Boolean(motivoNoModificar)}
+                aria-describedby={motivoNoModificar ? 'ayuda-modificar-donacion' : undefined}
+                title={motivoNoModificar || 'Editar los datos de la donación'}
+                onClick={() => setEditando(true)}
+              >
                 Modificar
               </button>
             </>
@@ -259,8 +368,13 @@ const DonacionDetalleModal = ({ donacionId, rol, onClose, onCambio }: Props) => 
             <div className="flex flex-wrap items-center gap-2">
               <EstadoBadge estado={detalle.estado} />
               <span className="rounded-full border border-border bg-surface px-2.5 py-1 text-[10.5px] font-bold uppercase tracking-[0.08em] text-text-muted">
-                {detalle.modalidad === 'PRESENCIAL' ? 'Presencial' : 'En línea'}
+                {detalle.modalidad === 'PRESENCIAL' ? 'Presencial' : 'En línea (Web)'}
               </span>
+              {detalle.es_anonima && (
+                <span className="rounded-full border border-primary/30 bg-primary-soft px-2.5 py-1 text-[10.5px] font-bold uppercase tracking-[0.08em] text-primary">
+                  🕵️ Donación Anónima
+                </span>
+              )}
             </div>
             <div className="rounded-xl border border-border bg-surface px-4 py-3">
               <p className="text-sm font-semibold text-text">¿Qué significa este estado?</p>
@@ -286,10 +400,12 @@ const DonacionDetalleModal = ({ donacionId, rol, onClose, onCambio }: Props) => 
               <section>
                 <h3 className={claseTituloSeccion}>Fotografías de la donación</h3>
                 <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3">
-                  {fotos.map(f => <figure key={f.id_foto} className="overflow-hidden rounded-xl border border-border bg-surface">
-                    <img src={f.src} alt={f.nombre_original} className="h-36 w-full object-cover" />
-                    <figcaption className="truncate px-3 py-2 text-xs text-text-muted">{f.nombre_original}</figcaption>
-                  </figure>)}
+                  {fotos.map((f) => (
+                    <figure key={f.id_foto} className="overflow-hidden rounded-xl border border-border bg-surface">
+                      <img src={f.src} alt={f.nombre_original} className="h-36 w-full object-cover" />
+                      <figcaption className="truncate px-3 py-2 text-xs text-text-muted">{f.nombre_original}</figcaption>
+                    </figure>
+                  ))}
                 </div>
               </section>
             )}
@@ -304,14 +420,14 @@ const DonacionDetalleModal = ({ donacionId, rol, onClose, onCambio }: Props) => 
                 )}
                 {detalle.nombre_item && <Dato etiqueta="Artículo">{detalle.nombre_item}</Dato>}
                 <Dato etiqueta={detalle.tipo_donacion === 'ECONOMICO' ? 'Monto' : 'Cantidad'}>
-                  <strong className="tabular-nums">{formatoCantidad(esBeneficiario ? detalle.cantidad : detalle.cantidad, unidad)}</strong>
+                  <strong className="tabular-nums">{formatoCantidad(detalle.cantidad, unidad)}</strong>
                   {esBeneficiario && <span className="ml-1 text-xs text-text-muted">(asignado a ti)</span>}
                 </Dato>
                 {detalle.unidad_nombre && <Dato etiqueta="Unidad">{detalle.unidad_nombre}</Dato>}
                 {detalle.fecha_vencimiento && <Dato etiqueta="Vence">{formatoFecha(detalle.fecha_vencimiento)}</Dato>}
                 {detalle.estado_material && <Dato etiqueta="Estado del material">{ETIQUETA_ESTADO_MATERIAL[detalle.estado_material]}</Dato>}
                 {detalle.metodo_pago && <Dato etiqueta="Método de pago">{ETIQUETA_METODO_PAGO[detalle.metodo_pago]}</Dato>}
-                {detalle.referencia_pago && <Dato etiqueta="Referencia">{detalle.referencia_pago}</Dato>}
+                {detalle.referencia_pago && <Dato etiqueta="N.º de operación / referencia">{detalle.referencia_pago}</Dato>}
                 <Dato etiqueta="Destino">
                   {detalle.campana_id ? (
                     <span className="font-semibold text-success dark:text-success">
@@ -334,10 +450,156 @@ const DonacionDetalleModal = ({ donacionId, rol, onClose, onCambio }: Props) => 
               <section>
                 <h3 className={claseTituloSeccion}>Personas</h3>
                 <dl className="mt-3 grid grid-cols-1 gap-x-6 gap-y-4 sm:grid-cols-3">
-                  <Dato etiqueta="Donante">{detalle.donante_nombre ?? '—'}</Dato>
+                  <Dato etiqueta="Donante">{detalle.es_anonima ? 'Donante Anónimo' : (detalle.donante_nombre ?? '—')}</Dato>
                   <Dato etiqueta="Registrada por">{detalle.registrado_por_nombre ?? '—'}</Dato>
-                  {detalle.voluntario_nombre && <Dato etiqueta="Voluntario que recibió">{detalle.voluntario_nombre}</Dato>}
+                  {detalle.voluntario_nombre && <Dato etiqueta="Voluntario asignado / recibió">{detalle.voluntario_nombre}</Dato>}
                 </dl>
+              </section>
+            )}
+
+            {/* Recojo y logística */}
+            {!esBeneficiario && detalle.recojo && (
+              <section className="rounded-2xl border border-primary/25 bg-surface p-4 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className={claseTituloSeccion}>Recojo y logística de transporte</h3>
+                  <span className="rounded-full bg-primary-soft px-3 py-1 text-xs font-bold text-primary">
+                    {ETIQUETA_ESTADO_RECOJO[detalle.recojo.estado_recojo]}
+                  </span>
+                </div>
+                <dl className="grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
+                  <Dato etiqueta="Voluntario que recoge">{detalle.recojo.voluntario_nombre ?? 'Sin asignar'}</Dato>
+                  <Dato etiqueta="Dirección de recojo">{detalle.recojo.direccion_recojo}</Dato>
+                  <Dato etiqueta="Qué se recoge">{detalle.recojo.descripcion_carga}</Dato>
+                  <Dato etiqueta="Tamaño / Peso">{ETIQUETA_TAMANO_CARGA[detalle.recojo.tamano_carga]}</Dato>
+                  <Dato etiqueta="Transporte">{ETIQUETA_TRANSPORTE[detalle.recojo.tipo_transporte]}</Dato>
+                  <Dato etiqueta="Gasto de pasaje">
+                    <strong>{detalle.recojo.costo_transporte_bob.toFixed(2)} Bs</strong> ·{' '}
+                    <span className="text-xs text-text-muted">{ETIQUETA_FINANCIADO[detalle.recojo.financiado_por]}</span>
+                  </Dato>
+                  {detalle.recojo.observaciones && (
+                    <div className="sm:col-span-2 lg:col-span-3">
+                      <Dato etiqueta="Observaciones de recojo">{detalle.recojo.observaciones}</Dato>
+                    </div>
+                  )}
+                </dl>
+
+                {(esAdmin || esVoluntario) && (
+                  <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3">
+                    <span className="text-xs font-bold text-text-muted">Actualizar estado:</span>
+                    {(['PENDIENTE', 'EN_CAMINO', 'RECOGIDA', 'ENTREGADA_ALMACEN'] as EstadoRecojo[]).map((est) => (
+                      <button
+                        key={est}
+                        type="button"
+                        disabled={actualizandoRecojo || detalle.recojo?.estado_recojo === est}
+                        onClick={() => void cambiarEstadoRecojo(est)}
+                        className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors ${
+                          detalle.recojo?.estado_recojo === est
+                            ? 'bg-primary text-on-primary'
+                            : 'border border-border bg-surface-elevated text-text-muted hover:text-text'
+                        }`}
+                      >
+                        {ETIQUETA_ESTADO_RECOJO[est]}
+                      </button>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={() => setEditRecojoAbierto((v) => !v)}
+                      className="ml-auto rounded-lg border border-primary/40 bg-primary-soft px-2.5 py-1 text-xs font-bold text-primary hover:bg-primary hover:text-on-primary"
+                    >
+                      {editRecojoAbierto ? 'Cerrar logística' : 'Asignar voluntario / transporte'}
+                    </button>
+                  </div>
+                )}
+
+                {(esAdmin || esVoluntario) && editRecojoAbierto && (
+                  <div className="grid grid-cols-1 gap-3 rounded-xl border border-border bg-surface-elevated p-3 sm:grid-cols-2">
+                    <div>
+                      <label className={claseEtiqueta}>Voluntario asignado</label>
+                      <select value={recVolId} onChange={(e) => setRecVolId(e.target.value)} className={claseInput}>
+                        <option value="">Sin asignar</option>
+                        {voluntarios.map((v) => (
+                          <option key={v.id_usuario} value={v.id_usuario}>
+                            {v.nombre} {v.apellido}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div>
+                      <label className={claseEtiqueta}>Medio de transporte</label>
+                      <select
+                        value={recTransp}
+                        onChange={(e) => {
+                          const t = e.target.value as TipoTransporteRecojo;
+                          setRecTransp(t);
+                          if (TRANSPORTES_SIN_COSTO.includes(t)) {
+                            setRecCosto('0');
+                            setRecFinanciado('NINGUNO');
+                          } else {
+                            const sugerido =
+                              t === 'MINIBUS_CORTO'
+                                ? '3'
+                                : t === 'MINIBUS_LARGO' || t === 'TRUFI'
+                                  ? '3.5'
+                                  : t === 'TAXI'
+                                    ? '15'
+                                    : t === 'CAMION'
+                                      ? '50'
+                                      : '3';
+                            setRecCosto(sugerido);
+                            if (recFinanciado === 'NINGUNO') setRecFinanciado('ASOCIACION');
+                          }
+                        }}
+                        className={claseInput}
+                      >
+                        {(Object.keys(ETIQUETA_TRANSPORTE) as TipoTransporteRecojo[]).map((t) => (
+                          <option key={t} value={t}>
+                            {ETIQUETA_TRANSPORTE[t]}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    {!TRANSPORTES_SIN_COSTO.includes(recTransp) && (
+                      <>
+                        <div>
+                          <label className={claseEtiqueta}>Gasto transporte (Bs)</label>
+                          <input
+                            type="number"
+                            min={0}
+                            step={0.5}
+                            value={recCosto}
+                            onChange={(e) => setRecCosto(e.target.value)}
+                            className={claseInput}
+                          />
+                        </div>
+                        <div>
+                          <label className={claseEtiqueta}>¿Quién cubrió el gasto?</label>
+                          <select
+                            value={recFinanciado}
+                            onChange={(e) => setRecFinanciado(e.target.value as FinanciadoPor)}
+                            className={claseInput}
+                          >
+                            <option value="DONANTE">Donante entregó el dinero</option>
+                            <option value="ASOCIACION">Asociación (descontar de caja BOB)</option>
+                          </select>
+                        </div>
+                      </>
+                    )}
+                    <div className="sm:col-span-2 flex justify-end">
+                      <button
+                        type="button"
+                        className={btnPrimario}
+                        disabled={actualizandoRecojo}
+                        onClick={() => void guardarLogisticaRecojo()}
+                      >
+                        {actualizandoRecojo ? 'Guardando…' : 'Guardar logística de recojo'}
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {detalle.recojo.latitud !== null && detalle.recojo.longitud !== null && (
+                  <MapaRecojosLista recojos={[detalle.recojo]} altura="230px" />
+                )}
               </section>
             )}
 
@@ -486,7 +748,17 @@ const DonacionDetalleModal = ({ donacionId, rol, onClose, onCambio }: Props) => 
       />
 
       <AsignarModal isOpen={asignando} donacion={detalle} onClose={() => setAsignando(false)} onAsignado={trasCambio} />
-      {detalle && <RecepcionModal isOpen={recibiendo} donacionId={detalle.id_donacion} tipo={detalle.tipo_donacion} pendiente={cantidadPendienteRecepcion} unidad={unidad ?? null} onClose={() => setRecibiendo(false)} onSuccess={trasCambio} />}
+      {detalle && (
+        <RecepcionModal
+          isOpen={recibiendo}
+          donacionId={detalle.id_donacion}
+          tipo={detalle.tipo_donacion}
+          pendiente={cantidadPendienteRecepcion}
+          unidad={unidad ?? null}
+          onClose={() => setRecibiendo(false)}
+          onSuccess={trasCambio}
+        />
+      )}
     </>
   );
 };

@@ -79,10 +79,19 @@ const DonacionesTab = ({ rol, campanaIdInicial, onCampanaIdConsumido }: Props) =
   const [campanaIdModalInicial, setCampanaIdModalInicial] = useState<number | undefined>(campanaIdInicial);
 
   const { usuario } = useAuth();
-  const puedeDonar = rol === 'Donante' || Boolean(usuario?.roles?.includes('Donante'));
-  const puedePresencial = rol === 'Voluntario' || rol === 'Administrador';
-  const veDonante = rol === 'Administrador' || rol === 'Voluntario';
-  const { titulo, subtitulo } = TITULOS[rol] ?? TITULOS.Donante;
+  const listaRoles = (usuario?.roles?.length ? usuario.roles : [usuario?.rol || '']).map((r) => r.toLowerCase());
+  const esAdmin = listaRoles.includes('administrador') || listaRoles.includes('admin') || rol === 'Administrador';
+  const esVoluntario = listaRoles.includes('voluntario') || Boolean(usuario?.es_coordinador) || rol === 'Voluntario';
+  const puedeDonar = !esAdmin || listaRoles.includes('donante');
+  const puedePresencial = esVoluntario || esAdmin;
+  const veDonante = esAdmin || esVoluntario;
+  const { titulo, subtitulo } =
+    esVoluntario && !esAdmin
+      ? {
+          titulo: 'Mis donaciones y recojos',
+          subtitulo: 'Incluye tus propias donaciones como donante y las donaciones presenciales o recojos que registraste como voluntario.',
+        }
+      : (TITULOS[rol] ?? TITULOS.Donante);
 
   // Sprint 3: si llegamos con campanaIdInicial, abrimos el modal de donar automáticamente
   useEffect(() => {
@@ -155,7 +164,7 @@ const DonacionesTab = ({ rol, campanaIdInicial, onCampanaIdConsumido }: Props) =
               <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
               </svg>
-              Donar
+              Donar (Web)
             </button>
           )}
           {puedePresencial && (
@@ -370,7 +379,18 @@ const DonacionesTab = ({ rol, campanaIdInicial, onCampanaIdConsumido }: Props) =
                           <td className="px-3 py-3 text-right tabular-nums text-text-muted">{d.estado === 'ANULADA' ? '—' : formatoCantidad(d.saldo, unidadMostrada(d))}</td>
                         </>
                       )}
-                      {veDonante && <td className="max-w-[200px] truncate px-3 py-3 text-text-muted">{d.donante_nombre ?? '—'}</td>}
+                      {veDonante && (
+                        <td className="max-w-[210px] truncate px-3 py-3 text-text-muted">
+                          {d.es_anonima ? (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-primary-soft px-2 py-0.5 text-xs font-semibold text-primary">🕵️ Anónimo</span>
+                          ) : (
+                            d.donante_nombre ?? '—'
+                          )}
+                          {d.tiene_recojo && (
+                            <span className="mt-0.5 block text-[11px] font-semibold text-info">🚚 Recojo · {d.voluntario_nombre || 'Pendiente'}</span>
+                          )}
+                        </td>
+                      )}
                       <td className="px-3 py-3">
                         <EstadoBadge estado={d.estado} />
                       </td>

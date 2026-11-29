@@ -6,7 +6,7 @@
 export type EstadoCampana = 'Planificada' | 'Activa' | 'Pausada' | 'Finalizada' | 'Cancelada';
 export type TipoActividad = 'CAMPANA' | 'SOLICITUD_AYUDA' | 'INVENTARIO' | 'GENERAL';
 export type EstadoActividad = 'Planificada' | 'En_Curso' | 'Finalizada' | 'Cancelada';
-export type EstadoParticipacion = 'Inscrito' | 'Confirmado' | 'Asistio' | 'No_Asistio' | 'Cancelado';
+export type EstadoParticipacion = 'Pendiente' | 'Inscrito' | 'Confirmado' | 'Rechazado' | 'Asistio' | 'No_Asistio' | 'Cancelado';
 
 export interface Campana {
   id_campana: number;
@@ -54,7 +54,7 @@ export interface Actividad {
   creador_nombre?: string;
   fecha_creacion: string;
   fecha_actualizacion: string;
-  campanas_asociadas?: { id_campana: number; nombre: string }[];
+  campanas_asociadas?: { id_campana: number; nombre: string; estado?: EstadoCampana }[];
   voluntarios_inscritos?: number;
   cupos_disponibles?: number;
   mi_participacion?: ParticipacionItem | null;
@@ -83,6 +83,10 @@ export interface ParticipacionItem {
   actividad_nombre?: string;
   actividad_fecha?: string;
   actividad_lugar?: string;
+  actividad_hora_inicio?: string;
+  actividad_hora_fin?: string;
+  actividad_cupo_maximo?: number;
+  actividad_cupos_disponibles?: number;
   fecha_inscripcion: string;
   asistio: boolean;
   estado: EstadoParticipacion;

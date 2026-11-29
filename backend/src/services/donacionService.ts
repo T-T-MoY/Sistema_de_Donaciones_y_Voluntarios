@@ -1,10 +1,6 @@
 // src/services/donacionService.ts
-// ============================================================================
-// CAPA: Negocio (Gestión de Donaciones).
-// Reglas de estados, saldos, propiedad y auditoría. No conoce Express.
-// Toda escritura múltiple ocurre en UNA transacción, con bloqueo de la fila
-// de la donación (SELECT ... FOR UPDATE) para evitar sobre-asignaciones.
-// ============================================================================
+import bcrypt from 'bcrypt';
+import crypto from 'crypto';
 import { AppError } from '../utils/AppError';
 import { conTransaccion, donacionRepository as repo } from '../repositories/donacionRepository';
 import {
@@ -13,6 +9,8 @@ import {
   redondear2,
   validarAsignacion,
   validarDonacion,
+  validarDonanteRapido,
+  validarEstante,
   validarFiltrosAsignacion,
   validarFiltrosDonacion,
   validarIdPositivo,
@@ -20,6 +18,13 @@ import {
 } from '../validators/donacionValidator';
 import { campanasIntegracion, solicitudesIntegracion } from './donacionIntegraciones';
 import { donacionNotificador } from './donacionNotificador';
+import {
+  ESTADOS_RECOJO,
+  FINANCIADO_POR,
+  TARIFAS_TRANSPORTE_BOLIVIA,
+  TIPOS_TRANSPORTE_RECOJO,
+  TRANSPORTES_SIN_COSTO,
+} from '../models/donacionModel';
 import type {
   ActorDonacion,
   AsignacionItem,
@@ -29,10 +34,14 @@ import type {
   DonacionNormalizada,
   EntregaPendienteItem,
   EstadoDonacion,
+  EstadoRecojo,
+  FinanciadoPor,
+  GastoRecojoItem,
   Modalidad,
   Paginado,
   ReporteDonaciones,
   ResumenReporte,
+  TipoTransporteRecojo,
 } from '../models/donacionModel';
 
 type Cuerpo = Record<string, unknown>;
@@ -40,10 +49,6 @@ const cuerpo = (b: unknown): Cuerpo => (b && typeof b === 'object' ? (b as Cuerp
 
 const MAX_FILAS_REPORTE = 5000;
 
-// ---------------------------------------------------------------------------
-// Helpers de dominio
-// ---------------------------------------------------------------------------
-/** Estado derivado de cuánto está asignado. ANULADA no se calcula: se fija al anular. */
 export const estadoSegunAsignacion = (cantidad: number, asignada: number): EstadoDonacion => {
   const c = Math.round(cantidad * 100);
   const a = Math.round(asignada * 100);
@@ -64,6 +69,9 @@ const resumenDe = (d: DonacionNormalizada, cat: CatalogosDonacion): string => {
   return `${tipo}: ${formato(d.cantidad)} ${unidadDe(d, cat)}`.trim();
 };
 
+const tieneRol = (actor: ActorDonacion, rol: ActorDonacion['rol']): boolean =>
+  (actor.roles?.length ? actor.roles : [actor.rol]).includes(rol);
+
 const asegurarCuentaActiva = async (actor: ActorDonacion): Promise<void> => {
   const u = await repo.obtenerUsuario(actor.id_usuario);
   if (!u || u.estado !== 'Activo') {
@@ -80,9 +88,24 @@ const validarCampana = async (idCampana: number | null): Promise<void> => {
   }
 };
 
-/** Oculta a cada rol lo que no necesita ver (privacidad del donante). */
+const construirTextoUbicacion = (
+  estante: { codigo: string; pasillo: string; nivel: string; nombre: string } | null,
+  posicion: string | null
+): string => {
+  if (!estante) return posicion ? `Almacén general · ${posicion}` : 'Almacén general de la asociación';
+  const base = `${estante.codigo} · ${estante.pasillo} · ${estante.nivel} (${estante.nombre})`;
+  return posicion ? `${base} — ${posicion}` : base;
+};
+
+const esSoloBeneficiarioParaItem = (actor: ActorDonacion, i: DonacionListaItem): boolean => {
+  const roles = actor.roles?.length ? actor.roles : [actor.rol];
+  if (roles.includes('Administrador') || roles.includes('Voluntario')) return false;
+  if (i.donante_usuario_id === actor.id_usuario) return false;
+  return roles.includes('Beneficiario');
+};
+
 const aplicarPrivacidadLista = (actor: ActorDonacion, i: DonacionListaItem): DonacionListaItem => {
-  if (actor.rol !== 'Beneficiario') return i;
+  if (!esSoloBeneficiarioParaItem(actor, i)) return i;
   return {
     ...i,
     cantidad: i.cantidad_beneficiario ?? 0,
@@ -90,6 +113,7 @@ const aplicarPrivacidadLista = (actor: ActorDonacion, i: DonacionListaItem): Don
     donante_usuario_id: null,
     donante_nombre: null,
     voluntario_usuario_id: null,
+    voluntario_nombre: null,
     cantidad_asignada: null,
     cantidad_recibida: 0,
     saldo: null,
@@ -97,24 +121,31 @@ const aplicarPrivacidadLista = (actor: ActorDonacion, i: DonacionListaItem): Don
 };
 
 const aplicarPrivacidadDetalle = (actor: ActorDonacion, d: DonacionDetalle): DonacionDetalle => {
-  if (actor.rol !== 'Beneficiario') return d;
-  return {
-    ...(aplicarPrivacidadLista(actor, d) as DonacionDetalle),
-    registrado_por_usuario_id: null,
-    registrado_por_nombre: null,
-    voluntario_nombre: null,
-    motivo_anulacion: null,
-    nombre_item: d.nombre_item,
-    monto: null,
-    metodo_pago: null,
-    referencia_pago: null,
-    comprobante: null,
-  };
+  if (esSoloBeneficiarioParaItem(actor, d)) {
+    return {
+      ...(aplicarPrivacidadLista(actor, d) as DonacionDetalle),
+      registrado_por_usuario_id: null,
+      registrado_por_nombre: null,
+      voluntario_nombre: null,
+      motivo_anulacion: null,
+      nombre_item: d.nombre_item,
+      monto: null,
+      metodo_pago: null,
+      referencia_pago: null,
+      recojo: null,
+      comprobante: null,
+    };
+  }
+  if (d.es_anonima && d.modalidad === 'ONLINE') {
+    return {
+      ...d,
+      registrado_por_usuario_id: null,
+      registrado_por_nombre: 'Confidencial (Donación web anónima)',
+    };
+  }
+  return d;
 };
 
-// ---------------------------------------------------------------------------
-// Servicio
-// ---------------------------------------------------------------------------
 export const donacionService = {
   async listarFotos(actor: ActorDonacion, id: unknown) {
     const donacion = await this.obtener(actor, id);
@@ -135,15 +166,14 @@ export const donacionService = {
     if (files.length > 5) throw new AppError('Puedes adjuntar hasta 5 fotografías por operación.', 400);
     const fs = await import('fs/promises');
     const path = await import('path');
-    const crypto = await import('crypto');
     const base = path.resolve(process.cwd(), 'storage', 'donaciones');
     await fs.mkdir(base, { recursive: true });
     const guardadas: Array<{ nombre_original: string; mime_type: string; tamanio_bytes: number; url: string }> = [];
     for (const file of files) {
       const firma = file.buffer;
       const jpegReal = firma.length >= 3 && firma[0] === 0xff && firma[1] === 0xd8 && firma[2] === 0xff;
-      const pngReal = firma.length >= 8 && firma.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]));
-      const webpReal = firma.length >= 12 && firma.toString('ascii',0,4) === 'RIFF' && firma.toString('ascii',8,12) === 'WEBP';
+      const pngReal = firma.length >= 8 && firma.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+      const webpReal = firma.length >= 12 && firma.toString('ascii', 0, 4) === 'RIFF' && firma.toString('ascii', 8, 12) === 'WEBP';
       const mimeReal = jpegReal ? 'image/jpeg' : pngReal ? 'image/png' : webpReal ? 'image/webp' : '';
       if (!mimeReal || mimeReal !== file.mimetype || file.size > 5 * 1024 * 1024) {
         throw new AppError('Solo se permiten imágenes JPG, PNG o WEBP válidas de hasta 5 MB.', 400);
@@ -151,19 +181,72 @@ export const donacionService = {
       const extension = mimeReal === 'image/jpeg' ? '.jpg' : mimeReal === 'image/png' ? '.png' : '.webp';
       const key = `${crypto.randomUUID()}${extension}`;
       await fs.writeFile(path.join(base, key), file.buffer, { flag: 'wx' });
-      const row = await repo.insertarFoto({ id_donacion: donacion.id_donacion, nombre_original: file.originalname.slice(0,255), clave_almacenamiento: key, mime_type: file.mimetype, tamanio_bytes: file.size, usuario_id: actor.id_usuario });
+      const row = await repo.insertarFoto({
+        id_donacion: donacion.id_donacion,
+        nombre_original: file.originalname.slice(0, 255),
+        clave_almacenamiento: key,
+        mime_type: file.mimetype,
+        tamanio_bytes: file.size,
+        usuario_id: actor.id_usuario,
+      });
       guardadas.push({ ...row, url: `/api/donaciones/${donacion.id_donacion}/fotos/${row.id_foto}` });
     }
     return guardadas;
   },
 
-  // Inventario central: solo lectura desde Gestión de Donaciones.
   listarInventario: () => repo.listarInventario(),
+  listarEstantes: () => repo.listarEstantes(),
 
-  // ============================ Catálogos ================================
+  async crearEstante(actor: ActorDonacion, body: unknown) {
+    await asegurarCuentaActiva(actor);
+    if (!tieneRol(actor, 'Administrador')) throw new AppError('Solo un administrador puede crear estantes.', 403);
+    const datos = validarEstante(cuerpo(body));
+    try {
+      return await repo.crearEstante(datos);
+    } catch (e: unknown) {
+      const code = (e as { code?: string })?.code;
+      if (code === '23505') throw new AppError(`Ya existe un estante con el código ${datos.codigo}.`, 409);
+      throw e;
+    }
+  },
+
+  async reubicarInventario(actor: ActorDonacion, id: unknown, body: unknown) {
+    await asegurarCuentaActiva(actor);
+    if (!tieneRol(actor, 'Administrador')) throw new AppError('Solo un administrador puede reubicar existencias.', 403);
+    const idInv = validarIdPositivo(id, 'la partida de inventario');
+    const b = cuerpo(body);
+    const idEstante = b.id_estante ? validarIdPositivo(b.id_estante, 'el estante') : null;
+    const posicion = typeof b.posicion_detalle === 'string' ? b.posicion_detalle.trim().slice(0, 80) : null;
+    const estante = idEstante ? await repo.obtenerEstante(idEstante) : null;
+    if (idEstante && !estante) throw new AppError('El estante seleccionado no existe o está inactivo.', 404);
+    const ubicacionTexto = construirTextoUbicacion(estante, posicion || null);
+    const actualizado = await repo.actualizarUbicacionInventario(idInv, idEstante, posicion || null, ubicacionTexto);
+    if (!actualizado) throw new AppError('La partida de inventario no existe.', 404);
+    return { mensaje: 'Ubicación actualizada en almacén.', ...actualizado };
+  },
+
   catalogos: (): Promise<CatalogosDonacion> => repo.catalogos(),
-
   campanasActivas: () => campanasIntegracion.listarActivas(),
+  voluntariosRecojo: () => repo.listarVoluntariosRecojo(),
+
+  async miUbicacion(actor: ActorDonacion) {
+    const don = await repo.obtenerDonante(actor.id_usuario);
+    return {
+      direccion: don?.direccion ?? null,
+      ubi_latitud: don?.ubi_latitud ?? null,
+      ubi_longitud: don?.ubi_longitud ?? null,
+    };
+  },
+
+  beneficiariosAsignables: () => repo.beneficiariosAsignables(),
+  listarRecojosMapa: (actor: ActorDonacion) => repo.listarRecojosMapa(actor),
+  listarGastosRecojo: (query: unknown) => {
+    const q = cuerpo(query);
+    return repo.listarGastosRecojo(
+      typeof q.desde === 'string' && q.desde ? q.desde : undefined,
+      typeof q.hasta === 'string' && q.hasta ? q.hasta : undefined
+    );
+  },
 
   async buscarDonantes(q: unknown) {
     const texto = String(q ?? '').trim();
@@ -171,46 +254,187 @@ export const donacionService = {
     return repo.buscarDonantes(texto.slice(0, 80));
   },
 
-  beneficiariosAsignables: () => repo.beneficiariosAsignables(),
+  async crearDonanteRapido(actor: ActorDonacion, body: unknown) {
+    await asegurarCuentaActiva(actor);
+    if (!tieneRol(actor, 'Administrador') && !tieneRol(actor, 'Voluntario')) {
+      throw new AppError('No tienes permisos para registrar donantes.', 403);
+    }
+    const datos = validarDonanteRapido(cuerpo(body));
+    const passwordTemp = crypto.randomBytes(10).toString('hex');
+    const passwordHash = await bcrypt.hash(passwordTemp, 10);
 
-  // ============================ Registro =================================
-  /** CU "Registrar donación": el donante autenticado dona a su nombre. */
+    const donante = await conTransaccion((c) =>
+      repo.crearDonanteRapido(c, { ...datos, passwordHash })
+    );
+    return { mensaje: 'Donante registrado y seleccionado.', donante };
+  },
+
   async registrarPropia(actor: ActorDonacion, body: unknown) {
     await asegurarCuentaActiva(actor);
+    const b = cuerpo(body);
+    const esAnonima = b.es_anonima === true || b.es_anonima === 'true';
     return this.registrar({
       actor,
-      body: cuerpo(body),
+      body: b,
       modalidad: 'ONLINE',
-      donanteId: actor.id_usuario,
+      donanteId: esAnonima ? null : actor.id_usuario,
       voluntarioId: null,
     });
   },
 
-  /** CU "Registrar donación presencial": Voluntario (o Administrador) registra por un donante. */
+  /**
+   * Donación pública anónima desde el botón "Ayúdanos" (sin login).
+   * Solo aportes económicos trazables con captura de comprobante obligatoria.
+   */
+  async registrarPublicaEconomica(body: unknown, file?: Express.Multer.File) {
+    const b = cuerpo(body);
+
+    const metodoRaw = String(b.metodo_pago ?? '').trim().toUpperCase();
+    if (!['QR', 'TRANSFERENCIA', 'DEPOSITO'].includes(metodoRaw)) {
+      throw new AppError('En el portal público solo se aceptan aportes por QR, Transferencia o Depósito.', 400);
+    }
+
+    const referencia = String(b.referencia_pago ?? '').trim();
+    if (referencia.length < 3 || referencia.length > 80) {
+      throw new AppError('Ingresa el N.º de operación o referencia del comprobante (entre 3 y 80 caracteres).', 400);
+    }
+
+    if (!file || !file.buffer?.length) {
+      throw new AppError('Debes adjuntar la captura o fotografía del comprobante de pago.', 400);
+    }
+
+    const firma = file.buffer;
+    const jpegReal = firma.length >= 3 && firma[0] === 0xff && firma[1] === 0xd8 && firma[2] === 0xff;
+    const pngReal = firma.length >= 8 && firma.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+    const webpReal = firma.length >= 12 && firma.toString('ascii', 0, 4) === 'RIFF' && firma.toString('ascii', 8, 12) === 'WEBP';
+    const mimeReal = jpegReal ? 'image/jpeg' : pngReal ? 'image/png' : webpReal ? 'image/webp' : '';
+    if (!mimeReal || mimeReal !== file.mimetype || file.size > 5 * 1024 * 1024) {
+      throw new AppError('El comprobante debe ser una imagen válida JPG, PNG o WEBP de hasta 5 MB.', 400);
+    }
+
+    const catalogos = await repo.catalogos();
+    const datos = validarDonacion(
+      {
+        tipo_donacion: 'ECONOMICO',
+        es_anonima: true,
+        monto: b.monto,
+        moneda_codigo: b.moneda_codigo || 'BOB',
+        metodo_pago: metodoRaw,
+        referencia_pago: referencia,
+        campana_id: b.campana_id || null,
+        descripcion: b.descripcion || 'Aporte anónimo recibido desde el botón Ayúdanos (pendiente de verificación).',
+      },
+      catalogos
+    );
+    await validarCampana(datos.campana_id);
+
+    const creada = await conTransaccion(async (c) => {
+      const portalUserId = await repo.obtenerOCrearUsuarioPortalPublico(c);
+
+      const { id_donacion, codigo } = await repo.insertarDonacion(c, {
+        donante_usuario_id: null,
+        registrado_por_usuario_id: portalUserId,
+        voluntario_usuario_id: null,
+        modalidad: 'ONLINE',
+        datos,
+      });
+
+      await repo.insertarDetalle(c, id_donacion, datos);
+      const comprobante = await repo.insertarComprobante(c, id_donacion, portalUserId);
+
+      await repo.registrarAuditoria(c, {
+        donacion_id: id_donacion,
+        entidad_tipo: 'DONACION',
+        entidad_id: id_donacion,
+        usuario_id: portalUserId,
+        accion: 'REGISTRAR_PUBLICA',
+        datos_nuevos: await repo.snapshot(c, id_donacion),
+      });
+
+      return { id_donacion, codigo, comprobante, portalUserId };
+    });
+
+    const fs = await import('fs/promises');
+    const path = await import('path');
+    const baseDir = path.resolve(process.cwd(), 'storage', 'donaciones');
+    await fs.mkdir(baseDir, { recursive: true });
+    const extension = mimeReal === 'image/jpeg' ? '.jpg' : mimeReal === 'image/png' ? '.png' : '.webp';
+    const key = `${crypto.randomUUID()}${extension}`;
+    await fs.writeFile(path.join(baseDir, key), file.buffer, { flag: 'wx' });
+
+    await repo.insertarFoto({
+      id_donacion: creada.id_donacion,
+      nombre_original: file.originalname.slice(0, 255),
+      clave_almacenamiento: key,
+      mime_type: file.mimetype,
+      tamanio_bytes: file.size,
+      usuario_id: creada.portalUserId,
+    });
+
+    return {
+      mensaje: '¡Gracias por tu aporte! Quedó registrado y pendiente de verificación por administración.',
+      donacion: {
+        id_donacion: creada.id_donacion,
+        codigo: creada.codigo,
+        tipo_donacion: 'ECONOMICO' as const,
+        modalidad: 'ONLINE' as const,
+        es_anonima: true,
+        cantidad: datos.cantidad,
+        monto: datos.monto ?? datos.cantidad,
+        moneda_codigo: datos.moneda_codigo ?? 'BOB',
+        metodo_pago: datos.metodo_pago ?? null,
+        referencia_pago: datos.referencia_pago ?? null,
+        descripcion: datos.descripcion,
+        fecha_donacion: new Date().toLocaleString('sv-SE', { timeZone: 'America/La_Paz' }).replace(' ', 'T'),
+        estado: 'REGISTRADA' as const,
+        donante_nombre: 'Donante Anónimo',
+      },
+      comprobante: creada.comprobante,
+    };
+  },
+
   async registrarPresencial(actor: ActorDonacion, body: unknown) {
     const b = cuerpo(body);
     await asegurarCuentaActiva(actor);
 
-    if (actor.rol === 'Voluntario') {
-      if (!(await repo.existeVoluntario(actor.id_usuario))) {
-        throw new AppError('Tu cuenta no tiene perfil de voluntario.', 403);
+    const esAdmin = tieneRol(actor, 'Administrador');
+    const esVol = tieneRol(actor, 'Voluntario');
+
+    if (!esAdmin && !esVol) {
+      throw new AppError('No tienes permisos para registrar donaciones presenciales.', 403);
+    }
+    if (!esAdmin && esVol && !(await repo.existeVoluntario(actor.id_usuario))) {
+      throw new AppError('Tu cuenta no tiene perfil de voluntario.', 403);
+    }
+    if (esAdmin && !(await repo.existeAdministrador(actor.id_usuario))) {
+      throw new AppError('Tu cuenta no tiene perfil de administrador.', 403);
+    }
+
+    const esAnonima = b.es_anonima === true || b.es_anonima === 'true';
+    let donanteId: number | null = null;
+    if (!esAnonima) {
+      donanteId = validarIdPositivo(b.donante_usuario_id, 'donante');
+      const donante = await repo.obtenerDonante(donanteId);
+      if (!donante) {
+        throw new AppError(
+          'El donante no se encuentra registrado. Puedes registrarlo directamente con el botón "+ Registrar nuevo donante aquí".',
+          404
+        );
       }
-    } else if (actor.rol === 'Administrador') {
-      if (!(await repo.existeAdministrador(actor.id_usuario))) {
-        throw new AppError('Tu cuenta no tiene perfil de administrador.', 403);
+      if (donante.estado !== 'Activo') {
+        throw new AppError('La cuenta del donante se encuentra inactiva. No se puede continuar con el registro.', 400);
       }
     }
 
-    const donanteId = validarIdPositivo(b.donante_usuario_id, 'donante');
-    const donante = await repo.obtenerDonante(donanteId);
-    if (!donante) {
-      throw new AppError(
-        'El donante no se encuentra registrado. Solicita su alta a un administrador desde Gestión de usuarios.',
-        404
-      );
-    }
-    if (donante.estado !== 'Activo') {
-      throw new AppError('La cuenta del donante se encuentra inactiva. No se puede continuar con el registro.', 400);
+    const recojoObj = b.recojo && typeof b.recojo === 'object' ? (b.recojo as Cuerpo) : null;
+    let voluntarioId: number | null = null;
+    if (recojoObj && recojoObj.voluntario_usuario_id) {
+      voluntarioId = validarIdPositivo(recojoObj.voluntario_usuario_id, 'voluntario');
+      if (!(await repo.existeVoluntario(voluntarioId))) {
+        throw new AppError('El voluntario seleccionado para el recojo no existe.', 400);
+      }
+    } else if (!esAdmin && esVol) {
+      voluntarioId = actor.id_usuario;
     }
 
     return this.registrar({
@@ -218,7 +442,7 @@ export const donacionService = {
       body: b,
       modalidad: 'PRESENCIAL',
       donanteId,
-      voluntarioId: actor.rol === 'Voluntario' ? actor.id_usuario : null,
+      voluntarioId,
     });
   },
 
@@ -226,29 +450,104 @@ export const donacionService = {
     actor: ActorDonacion;
     body: Cuerpo;
     modalidad: Modalidad;
-    donanteId: number;
+    donanteId: number | null;
     voluntarioId: number | null;
   }) {
     const catalogos = await repo.catalogos();
-    const datos = validarDonacion(p.body, catalogos); // lanza TODOS los errores juntos
+    const datos = validarDonacion(p.body, catalogos);
     await validarCampana(datos.campana_id);
 
+    const estante = datos.id_estante ? await repo.obtenerEstante(datos.id_estante) : null;
+
     const creada = await conTransaccion(async (c) => {
-      if (p.modalidad === 'ONLINE') {
-        await c.query(
-          `INSERT INTO donante (id_usuario) VALUES ($1) ON CONFLICT (id_usuario) DO NOTHING`,
-          [p.donanteId]
-        );
+      if (!datos.es_anonima && p.donanteId !== null) {
+        const ubic = datos.recojo
+          ? { direccion: datos.recojo.direccion_recojo, lat: datos.recojo.latitud, lng: datos.recojo.longitud }
+          : undefined;
+        await repo.asegurarPerfilDonante(c, p.donanteId, ubic);
       }
+
+      const voluntarioFinal = datos.recojo?.voluntario_usuario_id ?? p.voluntarioId;
+
       const { id_donacion, codigo } = await repo.insertarDonacion(c, {
-        donante_usuario_id: p.donanteId,
+        donante_usuario_id: datos.es_anonima ? null : p.donanteId,
         registrado_por_usuario_id: p.actor.id_usuario,
-        voluntario_usuario_id: p.voluntarioId,
+        voluntario_usuario_id: p.modalidad === 'PRESENCIAL' ? voluntarioFinal : null,
         modalidad: p.modalidad,
         datos,
       });
+
       await repo.insertarDetalle(c, id_donacion, datos);
       const comprobante = await repo.insertarComprobante(c, id_donacion, p.actor.id_usuario);
+
+      let idRecojo: number | null = null;
+      if (datos.recojo) {
+        const esOnline = p.modalidad === 'ONLINE';
+        const recojoFinal = esOnline
+          ? {
+              ...datos.recojo,
+              voluntario_usuario_id: null,
+              estado_recojo: 'PENDIENTE' as EstadoRecojo,
+              tipo_transporte: 'TRANSPORTE_PROPIO' as TipoTransporteRecojo,
+              costo_transporte_bob: 0,
+              financiado_por: 'NINGUNO' as FinanciadoPor,
+            }
+          : {
+              ...datos.recojo,
+              voluntario_usuario_id: voluntarioFinal,
+            };
+
+        idRecojo = await repo.insertarRecojo(c, id_donacion, recojoFinal);
+
+        if (!esOnline && recojoFinal.financiado_por === 'ASOCIACION' && recojoFinal.costo_transporte_bob > 0) {
+          const disponibleBob = await repo.saldoEconomicoDisponibleBOB(c);
+          if (recojoFinal.costo_transporte_bob > disponibleBob + 0.001) {
+            throw new AppError(
+              `Saldo insuficiente en donaciones económicas (BOB) para cubrir el gasto de recojo. Disponible actual: ${formato(Math.max(0, disponibleBob))} Bs.`,
+              409
+            );
+          }
+          const tarifa = TARIFAS_TRANSPORTE_BOLIVIA.find((t) => t.tipo === recojoFinal.tipo_transporte);
+          const descGasto = `Pasaje para recojo de donación ${codigo} (${tarifa?.etiqueta ?? recojoFinal.tipo_transporte} · ${recojoFinal.direccion_recojo})`.slice(0, 300);
+          await repo.insertarGastoRecojo(c, {
+            id_recojo: idRecojo,
+            id_donacion,
+            voluntario_usuario_id: voluntarioFinal,
+            monto_bob: recojoFinal.costo_transporte_bob,
+            descripcion: descGasto,
+            usuario_id: p.actor.id_usuario,
+          });
+        }
+      }
+
+      if (p.modalidad === 'PRESENCIAL' && datos.ingresar_almacen) {
+        const tipoRec = datos.tipo_donacion === 'ECONOMICO' ? 'DINERO' : 'BIEN';
+        const idRecepcion = await repo.insertarRecepcion(c, {
+          donacion_id: id_donacion,
+          tipo_recepcion: tipoRec,
+          cantidad_declarada: datos.cantidad,
+          cantidad_aceptada: datos.cantidad,
+          metodo_pago: tipoRec === 'DINERO' ? (datos.metodo_pago ?? 'EFECTIVO') : null,
+          referencia: tipoRec === 'DINERO' ? (datos.referencia_pago ?? null) : null,
+          usuario_id: p.actor.id_usuario,
+          estado: 'ACEPTADA',
+          observaciones: 'Ingreso directo al almacén al registrar donación presencial.',
+          motivo_rechazo: null,
+        });
+        await repo.incrementarCantidadRecibida(c, id_donacion, datos.cantidad);
+
+        if (tipoRec === 'BIEN') {
+          const ubicTexto = construirTextoUbicacion(estante, datos.posicion_detalle ?? null);
+          await repo.asignarEstantePorRecepcion(
+            c,
+            idRecepcion,
+            estante?.id_estante ?? null,
+            datos.posicion_detalle ?? null,
+            ubicTexto
+          );
+        }
+      }
+
       await repo.registrarAuditoria(c, {
         donacion_id: id_donacion,
         entidad_tipo: 'DONACION',
@@ -257,20 +556,22 @@ export const donacionService = {
         accion: 'REGISTRAR',
         datos_nuevos: await repo.snapshot(c, id_donacion),
       });
+
       return { id_donacion, codigo, comprobante };
     });
 
-    // Notificación posterior al commit (no bloquea ni revierte).
-    const donante = await repo.obtenerDonante(p.donanteId);
-    if (donante) {
-      donacionNotificador.registrada({
-        codigo: creada.codigo,
-        resumen: resumenDe(datos, catalogos),
-        numeroComprobante: creada.comprobante.numero_comprobante,
-        donanteNombre: `${donante.nombre} ${donante.apellido}`,
-        donanteCorreo: donante.correo,
-        adminCorreos: await repo.correosAdministradores(),
-      });
+    if (!datos.es_anonima && p.donanteId !== null) {
+      const donante = await repo.obtenerDonante(p.donanteId);
+      if (donante) {
+        donacionNotificador.registrada({
+          codigo: creada.codigo,
+          resumen: resumenDe(datos, catalogos),
+          numeroComprobante: creada.comprobante.numero_comprobante,
+          donanteNombre: `${donante.nombre} ${donante.apellido}`,
+          donanteCorreo: donante.correo,
+          adminCorreos: await repo.correosAdministradores(),
+        });
+      }
     }
 
     return {
@@ -280,7 +581,97 @@ export const donacionService = {
     };
   },
 
-  // ============================ Consulta =================================
+  async actualizarRecojo(actor: ActorDonacion, idDonacionRaw: unknown, body: unknown) {
+    await asegurarCuentaActiva(actor);
+    if (!tieneRol(actor, 'Administrador') && !tieneRol(actor, 'Voluntario')) {
+      throw new AppError('No tienes permisos para actualizar el estado de recojo.', 403);
+    }
+    const idDonacion = validarIdPositivo(idDonacionRaw, 'la donación');
+    const b = cuerpo(body);
+    const estadoRaw = String(b.estado_recojo ?? '').trim().toUpperCase();
+    if (!(ESTADOS_RECOJO as readonly string[]).includes(estadoRaw)) {
+      throw new AppError('Estado de recojo no válido.', 400);
+    }
+    const volId = b.voluntario_usuario_id ? validarIdPositivo(b.voluntario_usuario_id, 'voluntario') : null;
+    if (volId && !(await repo.existeVoluntario(volId))) {
+      throw new AppError('El voluntario seleccionado no existe.', 400);
+    }
+    const obs = typeof b.observaciones === 'string' ? b.observaciones.trim().slice(0, 1000) : null;
+
+    let tipoTransporte: TipoTransporteRecojo | null = null;
+    let costoBob: number | null = null;
+    let financiadoPor: FinanciadoPor | null = null;
+
+    if (b.tipo_transporte !== undefined && b.tipo_transporte !== null && String(b.tipo_transporte).trim() !== '') {
+      const tRaw = String(b.tipo_transporte).trim().toUpperCase();
+      if (!(TIPOS_TRANSPORTE_RECOJO as readonly string[]).includes(tRaw)) {
+        throw new AppError('El medio de transporte no es válido.', 400);
+      }
+      tipoTransporte = tRaw as TipoTransporteRecojo;
+      if (TRANSPORTES_SIN_COSTO.includes(tipoTransporte)) {
+        costoBob = 0;
+        financiadoPor = 'NINGUNO';
+      } else {
+        const cNum = Number(b.costo_transporte_bob ?? 0);
+        if (!Number.isFinite(cNum) || cNum < 0) {
+          throw new AppError('El costo de transporte en Bs debe ser un número mayor o igual a 0.', 400);
+        }
+        costoBob = redondear2(cNum);
+        const fRaw = String(b.financiado_por ?? (costoBob > 0 ? 'ASOCIACION' : 'NINGUNO')).trim().toUpperCase();
+        if (!(FINANCIADO_POR as readonly string[]).includes(fRaw)) {
+          throw new AppError('Indica quién cubrió el gasto de transporte.', 400);
+        }
+        financiadoPor = costoBob === 0 ? 'NINGUNO' : (fRaw as FinanciadoPor);
+        if (costoBob > 0 && financiadoPor === 'NINGUNO') {
+          throw new AppError('Indica si el pasaje lo pagó el donante o la asociación.', 400);
+        }
+      }
+    }
+
+    const recojo = await conTransaccion(async (c) => {
+      const existe = await repo.obtenerRecojoPorDonacion(idDonacion, c);
+      if (!existe) throw new AppError('Esta donación no tiene un recojo asociado.', 404);
+
+      const actualizado = await repo.actualizarRecojoEstado(c, idDonacion, {
+        estado_recojo: estadoRaw as EstadoRecojo,
+        voluntario_usuario_id: volId,
+        tipo_transporte: tipoTransporte,
+        costo_transporte_bob: costoBob,
+        financiado_por: financiadoPor,
+        observaciones: obs,
+      });
+
+      if (
+        financiadoPor === 'ASOCIACION' &&
+        costoBob !== null &&
+        costoBob > 0 &&
+        !(await repo.existeGastoPorRecojo(c, existe.id_recojo))
+      ) {
+        const disponibleBob = await repo.saldoEconomicoDisponibleBOB(c);
+        if (costoBob > disponibleBob + 0.001) {
+          throw new AppError(
+            `Saldo insuficiente en donaciones económicas (BOB) para cubrir el gasto de recojo. Disponible actual: ${formato(Math.max(0, disponibleBob))} Bs.`,
+            409
+          );
+        }
+        const tarifa = TARIFAS_TRANSPORTE_BOLIVIA.find((t) => t.tipo === tipoTransporte);
+        const descGasto = `Pasaje para recojo de donación ${existe.donacion_codigo ?? `#${idDonacion}`} (${tarifa?.etiqueta ?? tipoTransporte} · ${existe.direccion_recojo})`.slice(0, 300);
+        await repo.insertarGastoRecojo(c, {
+          id_recojo: existe.id_recojo,
+          id_donacion: idDonacion,
+          voluntario_usuario_id: volId ?? existe.voluntario_usuario_id,
+          monto_bob: costoBob,
+          descripcion: descGasto,
+          usuario_id: actor.id_usuario,
+        });
+      }
+
+      return actualizado;
+    });
+
+    return { mensaje: 'Datos de recojo actualizados.', recojo };
+  },
+
   async listar(actor: ActorDonacion, query: unknown): Promise<Paginado<DonacionListaItem>> {
     const filtros = validarFiltrosDonacion(cuerpo(query));
     const res = await repo.listar(actor, filtros);
@@ -290,7 +681,6 @@ export const donacionService = {
   async obtener(actor: ActorDonacion, id: unknown): Promise<DonacionDetalle> {
     const idDonacion = validarIdPositivo(id, 'la donación');
     const detalle = await repo.obtenerDetalle(actor, idDonacion);
-    // 404 tanto si no existe como si no le pertenece: no se revela existencia.
     if (!detalle) throw new AppError('Donación no encontrada.', 404);
     return aplicarPrivacidadDetalle(actor, detalle);
   },
@@ -301,7 +691,6 @@ export const donacionService = {
     return repo.auditoria(idDonacion);
   },
 
-  // ============================ Modificar ================================
   async modificar(actor: ActorDonacion, id: unknown, body: unknown) {
     const b = cuerpo(body);
     const idDonacion = validarIdPositivo(id, 'la donación');
@@ -316,17 +705,10 @@ export const donacionService = {
     const res = await conTransaccion(async (c) => {
       const actual = await repo.bloquearDonacion(c, idDonacion);
       if (!actual) throw new AppError('Donación no encontrada.', 404);
-      if (actual.estado === 'ANULADA') {
-        throw new AppError('La donación está anulada y no puede modificarse.', 409);
-      }
-      if (actual.estado === 'ASIGNADA_TOTAL') {
-        throw new AppError('La donación está totalmente asignada y no puede modificarse.', 409);
-      }
+      if (actual.estado === 'ANULADA') throw new AppError('La donación está anulada y no puede modificarse.', 409);
+      if (actual.estado === 'ASIGNADA_TOTAL') throw new AppError('La donación está totalmente asignada y no puede modificarse.', 409);
       if (actual.version !== versionEsperada) {
-        throw new AppError(
-          'Otro administrador modificó esta donación mientras la editabas. Recarga los datos e inténtalo de nuevo.',
-          409
-        );
+        throw new AppError('Otro administrador modificó esta donación mientras la editabas. Recarga los datos e inténtalo de nuevo.', 409);
       }
 
       const vencPrevio = actual.tipo_donacion === 'ALIMENTO' ? await repo.fechaVencimiento(c, idDonacion) : undefined;
@@ -346,15 +728,10 @@ export const donacionService = {
 
       const antes = await repo.snapshot(c, idDonacion);
       if (asignada > 0 && antes) {
-        const unidadCambio =
-          datos.unidad_medida_id !== undefined && Number(antes.unidad_medida_id) !== datos.unidad_medida_id;
-        const monedaCambio =
-          datos.moneda_codigo !== undefined && String(antes.moneda_codigo ?? '').trim() !== datos.moneda_codigo;
+        const unidadCambio = datos.unidad_medida_id !== undefined && Number(antes.unidad_medida_id) !== datos.unidad_medida_id;
+        const monedaCambio = datos.moneda_codigo !== undefined && String(antes.moneda_codigo ?? '').trim() !== datos.moneda_codigo;
         if (unidadCambio || monedaCambio) {
-          throw new AppError(
-            'No se puede cambiar la unidad o la moneda de una donación con asignaciones activas.',
-            400
-          );
+          throw new AppError('No se puede cambiar la unidad o la moneda de una donación con asignaciones activas.', 400);
         }
       }
 
@@ -379,19 +756,20 @@ export const donacionService = {
       return { codigo: actual.codigo, donanteId: actual.donante_usuario_id, datos };
     });
 
-    const donante = await repo.obtenerDonante(res.donanteId);
-    if (donante) {
-      donacionNotificador.modificada({
-        codigo: res.codigo,
-        resumen: resumenDe(res.datos, catalogos),
-        donanteNombre: `${donante.nombre} ${donante.apellido}`,
-        donanteCorreo: donante.correo,
-      });
+    if (res.donanteId !== null) {
+      const donante = await repo.obtenerDonante(res.donanteId);
+      if (donante) {
+        donacionNotificador.modificada({
+          codigo: res.codigo,
+          resumen: resumenDe(res.datos, catalogos),
+          donanteNombre: `${donante.nombre} ${donante.apellido}`,
+          donanteCorreo: donante.correo,
+        });
+      }
     }
     return { mensaje: 'Donación actualizada con éxito' };
   },
 
-  // ============================ Anular ===================================
   async anular(actor: ActorDonacion, id: unknown, body: unknown) {
     const idDonacion = validarIdPositivo(id, 'la donación');
     const motivo = validarMotivo(cuerpo(body).motivo, 'motivo de anulación');
@@ -402,16 +780,10 @@ export const donacionService = {
       if (!actual) throw new AppError('Donación no encontrada.', 404);
       if (actual.estado === 'ANULADA') throw new AppError('La donación ya fue anulada.', 409);
       if ((await repo.sumaAsignadaActiva(c, idDonacion)) > 0) {
-        throw new AppError(
-          'La donación tiene asignaciones activas y no puede anularse. Cancela primero las asignaciones.',
-          409
-        );
+        throw new AppError('La donación tiene asignaciones activas y no puede anularse. Cancela primero las asignaciones.', 409);
       }
       if (actual.cantidad_recibida > 0) {
-        throw new AppError(
-          'La donación ya tiene recursos recibidos. Antes de anularla debe existir un proceso de devolución o disposición de inventario.',
-          409
-        );
+        throw new AppError('La donación ya tiene recursos recibidos. Antes de anularla debe existir un proceso de devolución o disposición de inventario.', 409);
       }
 
       const antes = await repo.snapshot(c, idDonacion);
@@ -430,29 +802,28 @@ export const donacionService = {
       return { codigo: actual.codigo, donanteId: actual.donante_usuario_id };
     });
 
-    const donante = await repo.obtenerDonante(res.donanteId);
-    if (donante) {
-      donacionNotificador.anulada({
-        codigo: res.codigo,
-        resumen: '',
-        motivo,
-        donanteNombre: `${donante.nombre} ${donante.apellido}`,
-        donanteCorreo: donante.correo,
-      });
+    if (res.donanteId !== null) {
+      const donante = await repo.obtenerDonante(res.donanteId);
+      if (donante) {
+        donacionNotificador.anulada({
+          codigo: res.codigo,
+          resumen: '',
+          motivo,
+          donanteNombre: `${donante.nombre} ${donante.apellido}`,
+          donanteCorreo: donante.correo,
+        });
+      }
     }
     return { mensaje: 'Donación anulada con éxito' };
   },
 
-  // ============================ Asignaciones =============================
-  /** Donaciones con saldo disponible y no vencidas (para el panel de asignación). */
   async asignables(query: unknown, actor: ActorDonacion): Promise<Paginado<DonacionListaItem>> {
     const filtros = validarFiltrosDonacion(cuerpo(query));
     return repo.listar(actor, { ...filtros, asignables: true, hoy: fechaHoyBolivia() });
   },
 
-  /** Registra la recepción verificada. Solo la cantidad aceptada pasa a estar disponible. */
   async registrarRecepcion(actor: ActorDonacion, id: unknown, body: unknown) {
-    if (actor.rol !== 'Administrador') throw new AppError('Solo un administrador puede confirmar recepciones en esta versión.', 403);
+    if (!tieneRol(actor, 'Administrador')) throw new AppError('Solo un administrador puede confirmar recepciones en esta versión.', 403);
     const idDonacion = validarIdPositivo(id, 'la donación');
     await asegurarCuentaActiva(actor);
     const b = cuerpo(body);
@@ -461,18 +832,21 @@ export const donacionService = {
     if (!Number.isFinite(declarada) || declarada <= 0 || !Number.isFinite(aceptada) || aceptada < 0 || aceptada > declarada) {
       throw new AppError('La cantidad declarada debe ser positiva y la aceptada debe estar entre cero y la declarada.', 400);
     }
-    const observaciones = typeof b.observaciones === 'string' ? b.observaciones.trim().slice(0,1000) : null;
-    const motivo = typeof b.motivo_rechazo === 'string' ? b.motivo_rechazo.trim().slice(0,500) : null;
+    const observaciones = typeof b.observaciones === 'string' ? b.observaciones.trim().slice(0, 1000) : null;
+    const motivo = typeof b.motivo_rechazo === 'string' ? b.motivo_rechazo.trim().slice(0, 500) : null;
     if (aceptada < declarada && !motivo) throw new AppError('Indica el motivo del rechazo parcial o total.', 400);
     const metodo = typeof b.metodo_pago === 'string' ? b.metodo_pago : null;
-    const referencia = typeof b.referencia === 'string' ? b.referencia.trim().slice(0,120) : null;
+    const referencia = typeof b.referencia === 'string' ? b.referencia.trim().slice(0, 120) : null;
+    const idEstante = b.id_estante ? validarIdPositivo(b.id_estante, 'el estante') : null;
+    const posicionDetalle = typeof b.posicion_detalle === 'string' ? b.posicion_detalle.trim().slice(0, 80) : null;
+    const estante = idEstante ? await repo.obtenerEstante(idEstante) : null;
 
     const resultado = await conTransaccion(async (c) => {
       const don = await repo.bloquearDonacion(c, idDonacion);
       if (!don) throw new AppError('Donación no encontrada.', 404);
       if (don.estado === 'ANULADA') throw new AppError('No se puede recibir una donación anulada.', 409);
       const tipo = don.tipo_donacion === 'ECONOMICO' ? 'DINERO' : 'BIEN';
-      if (tipo === 'DINERO' && (!metodo || !['EFECTIVO','TRANSFERENCIA','DEPOSITO','QR'].includes(metodo))) {
+      if (tipo === 'DINERO' && (!metodo || !['EFECTIVO', 'TRANSFERENCIA', 'DEPOSITO', 'QR'].includes(metodo))) {
         throw new AppError('Selecciona un método de pago válido para confirmar el dinero recibido.', 400);
       }
       if (tipo === 'BIEN' && metodo) throw new AppError('No corresponde un método de pago para una recepción de bienes.', 400);
@@ -489,13 +863,24 @@ export const donacionService = {
         donacion_id: idDonacion, tipo_recepcion: tipo, cantidad_declarada: declarada, cantidad_aceptada: aceptada,
         metodo_pago: metodo, referencia, usuario_id: actor.id_usuario, estado, observaciones, motivo_rechazo: motivo,
       });
-      if (aceptada > 0) await repo.incrementarCantidadRecibida(c, idDonacion, aceptada);
+      if (aceptada > 0) {
+        await repo.incrementarCantidadRecibida(c, idDonacion, aceptada);
+        if (tipo === 'BIEN' && (estante || posicionDetalle)) {
+          await repo.asignarEstantePorRecepcion(c, idRecepcion, estante?.id_estante ?? null, posicionDetalle, construirTextoUbicacion(estante, posicionDetalle));
+        }
+      }
       await repo.registrarAuditoria(c, {
         donacion_id: idDonacion, entidad_tipo: 'RECEPCION', entidad_id: idRecepcion, usuario_id: actor.id_usuario,
         accion: estado, datos_anteriores: { cantidad_recibida: don.cantidad_recibida },
-        datos_nuevos: { cantidad_declarada: declarada, cantidad_aceptada: aceptada, cantidad_recibida: redondear2(don.cantidad_recibida + aceptada), estado, motivo_rechazo: motivo }, motivo: motivo,
+        datos_nuevos: { cantidad_declarada: declarada, cantidad_aceptada: aceptada, cantidad_recibida: redondear2(don.cantidad_recibida + aceptada), estado, motivo_rechazo: motivo },
+        motivo,
       });
-      return { id_recepcion: idRecepcion, cantidad_recibida: redondear2(don.cantidad_recibida + aceptada), cantidad_disponible: redondear2(don.cantidad_recibida + aceptada - await repo.sumaAsignadaActiva(c, idDonacion)), estado };
+      return {
+        id_recepcion: idRecepcion,
+        cantidad_recibida: redondear2(don.cantidad_recibida + aceptada),
+        cantidad_disponible: redondear2(don.cantidad_recibida + aceptada - (await repo.sumaAsignadaActiva(c, idDonacion))),
+        estado,
+      };
     });
     return { mensaje: resultado.estado === 'RECHAZADA' ? 'Recepción rechazada; no se agregó saldo.' : 'Recepción registrada y verificada.', ...resultado };
   },
@@ -509,20 +894,13 @@ export const donacionService = {
     }
 
     if (datos.solicitud_ayuda_id !== null && !(await solicitudesIntegracion.estaAprobada(datos.solicitud_ayuda_id))) {
-      throw new AppError(
-        'No se puede validar la solicitud de ayuda indicada (módulo aún no disponible). Asigna directamente al beneficiario.',
-        400
-      );
+      throw new AppError('No se puede validar la solicitud de ayuda indicada (módulo aún no disponible). Asigna directamente al beneficiario.', 400);
     }
 
     const benef = await repo.obtenerBeneficiario(datos.beneficiario_usuario_id);
     if (!benef) throw new AppError('El beneficiario seleccionado no existe.', 404);
-    if (benef.estado_cuenta !== 'Activo') {
-      throw new AppError('La cuenta del beneficiario no está activa.', 400);
-    }
-    if (benef.estado_beneficiario !== 'Verificado') {
-      throw new AppError('El beneficiario aún no está verificado. Solo se asigna a beneficiarios verificados.', 400);
-    }
+    if (benef.estado_cuenta !== 'Activo') throw new AppError('La cuenta del beneficiario no está activa.', 400);
+    if (benef.estado_beneficiario !== 'Verificado') throw new AppError('El beneficiario aún no está verificado. Solo se asigna a beneficiarios verificados.', 400);
 
     const res = await conTransaccion(async (c) => {
       const don = await repo.bloquearDonacion(c, idDonacion);
@@ -531,23 +909,17 @@ export const donacionService = {
 
       if (don.tipo_donacion === 'ALIMENTO') {
         const venc = await repo.fechaVencimiento(c, idDonacion);
-        if (venc && venc < fechaHoyBolivia()) {
-          throw new AppError('El alimento está vencido y no puede asignarse.', 400);
-        }
+        if (venc && venc < fechaHoyBolivia()) throw new AppError('El alimento está vencido y no puede asignarse.', 400);
       }
 
       const asignada = await repo.sumaAsignadaActiva(c, idDonacion);
       const saldo = redondear2(don.cantidad_recibida - asignada);
       if (saldo <= 0) throw new AppError('La donación no tiene saldo disponible.', 409);
-
       if (!Number.isInteger(datos.cantidad) && !(await repo.permiteDecimales(c, idDonacion))) {
         throw new AppError('La unidad de medida de esta donación no admite cantidades decimales.', 400);
       }
       if (Math.round(datos.cantidad * 100) > Math.round(saldo * 100)) {
-        throw new AppError(
-          `La cantidad excede el saldo disponible (${formato(saldo)}). Actualiza la lista e inténtalo de nuevo.`,
-          409
-        );
+        throw new AppError(`La cantidad excede el saldo disponible (${formato(saldo)}). Actualiza la lista e inténtalo de nuevo.`, 409);
       }
 
       const idAsignacion = await repo.insertarAsignacion(c, {
@@ -562,43 +934,26 @@ export const donacionService = {
       await repo.actualizarEstado(c, idDonacion, nuevoEstado);
 
       await repo.registrarAuditoria(c, {
-        donacion_id: idDonacion,
-        entidad_tipo: 'ASIGNACION',
-        entidad_id: idAsignacion,
-        usuario_id: actor.id_usuario,
-        accion: 'ASIGNAR',
-        datos_anteriores: { estado: don.estado, saldo },
-        datos_nuevos: {
-          estado: nuevoEstado,
-          saldo: redondear2(saldo - datos.cantidad),
-          cantidad: datos.cantidad,
-          beneficiario_usuario_id: datos.beneficiario_usuario_id,
-          solicitud_ayuda_id: datos.solicitud_ayuda_id,
-        },
+        donacion_id: idDonacion, entidad_tipo: 'ASIGNACION', entidad_id: idAsignacion, usuario_id: actor.id_usuario,
+        accion: 'ASIGNAR', datos_anteriores: { estado: don.estado, saldo },
+        datos_nuevos: { estado: nuevoEstado, saldo: redondear2(saldo - datos.cantidad), cantidad: datos.cantidad, beneficiario_usuario_id: datos.beneficiario_usuario_id, solicitud_ayuda_id: datos.solicitud_ayuda_id },
       });
 
       return { idAsignacion, don, nuevoEstado, saldoRestante: redondear2(saldo - datos.cantidad) };
     });
 
-    const donante = await repo.obtenerDonante(res.don.donante_usuario_id);
-    if (donante) {
-      donacionNotificador.asignada({
-        codigo: res.don.codigo,
-        resumen: '',
-        cantidadAsignada: formato(datos.cantidad),
-        donanteNombre: `${donante.nombre} ${donante.apellido}`,
-        donanteCorreo: donante.correo,
-        beneficiarioNombre: `${benef.nombre} ${benef.apellido}`,
-        beneficiarioCorreo: benef.correo,
-      });
+    if (res.don.donante_usuario_id !== null) {
+      const donante = await repo.obtenerDonante(res.don.donante_usuario_id);
+      if (donante) {
+        donacionNotificador.asignada({
+          codigo: res.don.codigo, resumen: '', cantidadAsignada: formato(datos.cantidad),
+          donanteNombre: `${donante.nombre} ${donante.apellido}`, donanteCorreo: donante.correo,
+          beneficiarioNombre: `${benef.nombre} ${benef.apellido}`, beneficiarioCorreo: benef.correo,
+        });
+      }
     }
 
-    return {
-      mensaje: 'Donación asignada con éxito',
-      asignacion: { id_asignacion: res.idAsignacion },
-      estado_donacion: res.nuevoEstado,
-      saldo_restante: res.saldoRestante,
-    };
+    return { mensaje: 'Donación asignada con éxito', asignacion: { id_asignacion: res.idAsignacion }, estado_donacion: res.nuevoEstado, saldo_restante: res.saldoRestante };
   },
 
   async cancelarAsignacion(actor: ActorDonacion, idAsignacion: unknown, body: unknown) {
@@ -607,7 +962,6 @@ export const donacionService = {
     await asegurarCuentaActiva(actor);
 
     return conTransaccion(async (c) => {
-      // Orden de bloqueo fijo (donación → asignación) para evitar interbloqueos.
       const donacionId = await repo.donacionDeAsignacion(c, id);
       if (donacionId === null) throw new AppError('Asignación no encontrada.', 404);
       const don = await repo.bloquearDonacion(c, donacionId);
@@ -626,14 +980,9 @@ export const donacionService = {
       await repo.actualizarEstado(c, donacionId, nuevoEstado);
 
       await repo.registrarAuditoria(c, {
-        donacion_id: donacionId,
-        entidad_tipo: 'ASIGNACION',
-        entidad_id: id,
-        usuario_id: actor.id_usuario,
-        accion: 'CANCELAR_ASIGNACION',
-        datos_anteriores: { estado: asig.estado, cantidad: asig.cantidad, estado_donacion: don.estado },
-        datos_nuevos: { estado: 'CANCELADA', estado_donacion: nuevoEstado },
-        motivo,
+        donacion_id: donacionId, entidad_tipo: 'ASIGNACION', entidad_id: id, usuario_id: actor.id_usuario,
+        accion: 'CANCELAR_ASIGNACION', datos_anteriores: { estado: asig.estado, cantidad: asig.cantidad, estado_donacion: don.estado },
+        datos_nuevos: { estado: 'CANCELADA', estado_donacion: nuevoEstado }, motivo,
       });
 
       return { mensaje: 'Asignación cancelada. El saldo volvió a estar disponible.', estado_donacion: nuevoEstado };
@@ -654,7 +1003,7 @@ export const donacionService = {
 
   async registrarEntrega(actor: ActorDonacion, body: unknown) {
     await asegurarCuentaActiva(actor);
-    if (actor.rol !== 'Administrador' || !(await repo.existeAdministrador(actor.id_usuario))) {
+    if (!tieneRol(actor, 'Administrador') || !(await repo.existeAdministrador(actor.id_usuario))) {
       throw new AppError('Solo un administrador puede registrar entregas.', 403);
     }
 
@@ -664,53 +1013,37 @@ export const donacionService = {
     const lugar = typeof b.lugar_entrega === 'string' ? b.lugar_entrega.trim() : '';
     const observaciones = typeof b.observaciones === 'string' ? b.observaciones.trim() : '';
 
-    if (!Number.isFinite(cantidad) || cantidad <= 0) {
-      throw new AppError('La cantidad entregada debe ser mayor que cero.', 400);
-    }
-    if (!lugar || lugar.length > 180) {
-      throw new AppError('Indica un lugar de entrega válido (máximo 180 caracteres).', 400);
-    }
-    if (observaciones.length > 2000) {
-      throw new AppError('Las observaciones no pueden superar 2000 caracteres.', 400);
-    }
+    if (!Number.isFinite(cantidad) || cantidad <= 0) throw new AppError('La cantidad entregada debe ser mayor que cero.', 400);
+    if (!lugar || lugar.length > 180) throw new AppError('Indica un lugar de entrega válido (máximo 180 caracteres).', 400);
+    if (observaciones.length > 2000) throw new AppError('Las observaciones no pueden superar 2000 caracteres.', 400);
 
     try {
       const idEntrega = await conTransaccion(async (c) =>
-        repo.registrarEntrega(c, {
-          id_asignacion: idAsignacion,
-          cantidad,
-          lugar_entrega: lugar,
-          observaciones: observaciones || null,
-          usuario_id: actor.id_usuario,
-        })
+        repo.registrarEntrega(c, { id_asignacion: idAsignacion, cantidad, lugar_entrega: lugar, observaciones: observaciones || null, usuario_id: actor.id_usuario })
       );
       return { mensaje: 'Entrega registrada correctamente.', id_entrega: idEntrega };
     } catch (error) {
       if (error instanceof AppError) throw error;
-      throw new AppError(
-        error instanceof Error ? error.message : 'No se pudo registrar la entrega.',
-        409
-      );
+      throw new AppError(error instanceof Error ? error.message : 'No se pudo registrar la entrega.', 409);
     }
   },
 
-  // ============================ Reportes =================================
   async reporte(actor: ActorDonacion, query: unknown): Promise<ReporteDonaciones> {
     const filtros = { ...validarFiltrosDonacion(cuerpo(query)), incluirAnuladas: false };
-    const res = await repo.listar(actor, filtros, { maxFilas: MAX_FILAS_REPORTE });
+    const [res, gastos] = await Promise.all([
+      repo.listar(actor, filtros, { maxFilas: MAX_FILAS_REPORTE }),
+      repo.listarGastosRecojo(filtros.desde, filtros.hasta),
+    ]);
     return {
       filas: res.items,
-      resumen: construirResumen(res.items),
+      resumen: construirResumen(res.items, gastos),
       truncado: res.total > MAX_FILAS_REPORTE,
       generado_en: new Date().toISOString(),
     };
   },
 };
 
-// ---------------------------------------------------------------------------
-// Resumen del reporte. NUNCA se suman monedas ni unidades distintas.
-// ---------------------------------------------------------------------------
-const construirResumen = (filas: DonacionListaItem[]): ResumenReporte => {
+const construirResumen = (filas: DonacionListaItem[], gastos: GastoRecojoItem[]): ResumenReporte => {
   const porTipo = new Map<string, number>();
   const porEstado = new Map<string, number>();
   const eco = new Map<string, { registrado: number; asignado: number; saldo: number }>();
@@ -733,19 +1066,15 @@ const construirResumen = (filas: DonacionListaItem[]): ResumenReporte => {
     } else {
       const unidad = f.unidad ?? '';
       const k = `${f.tipo_donacion}|${unidad}`;
-      const acc = bienes.get(k) ?? {
-        tipo: f.tipo_donacion as 'ALIMENTO' | 'MATERIAL',
-        unidad,
-        registrado: 0,
-        asignado: 0,
-        saldo: 0,
-      };
+      const acc = bienes.get(k) ?? { tipo: f.tipo_donacion as 'ALIMENTO' | 'MATERIAL', unidad, registrado: 0, asignado: 0, saldo: 0 };
       acc.registrado += f.cantidad;
       acc.asignado += asignado;
       acc.saldo += saldo;
       bienes.set(k, acc);
     }
   }
+
+  const gastosTotalBob = redondear2(gastos.reduce((s, g) => s + g.monto_bob, 0));
 
   return {
     total_donaciones: filas.length,
@@ -755,7 +1084,7 @@ const construirResumen = (filas: DonacionListaItem[]): ResumenReporte => {
       moneda,
       registrado: redondear2(v.registrado),
       asignado: redondear2(v.asignado),
-      saldo: redondear2(v.saldo),
+      saldo: redondear2(moneda === 'BOB' ? Math.max(0, v.saldo - gastosTotalBob) : v.saldo),
     })),
     bienes: [...bienes.values()].map((v) => ({
       ...v,
@@ -763,5 +1092,7 @@ const construirResumen = (filas: DonacionListaItem[]): ResumenReporte => {
       asignado: redondear2(v.asignado),
       saldo: redondear2(v.saldo),
     })),
+    gastos_recojo_bob: gastosTotalBob,
+    gastos_recojo: gastos,
   };
 };

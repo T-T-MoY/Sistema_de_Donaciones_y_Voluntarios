@@ -111,10 +111,43 @@ export const campanaService = {
     if (act.estado === 'Finalizada' || act.estado === 'Cancelada') {
       throw new AppError(`No es posible inscribirse a una actividad ${act.estado.toLowerCase()}`, 400);
     }
+    const campanaInactiva = act.campanas_asociadas?.find(
+      (c) => c.estado === 'Finalizada' || c.estado === 'Cancelada'
+    );
+    if (campanaInactiva && campanaInactiva.estado) {
+      throw new AppError(
+        `No es posible inscribirse: la campaña "${campanaInactiva.nombre}" se encuentra ${campanaInactiva.estado.toLowerCase()}`,
+        400
+      );
+    }
     if (act.cupos_disponibles !== undefined && act.cupos_disponibles <= 0) {
       throw new AppError('No hay cupos disponibles en esta actividad', 400);
     }
     return campanaRepository.inscribirVoluntario(idActividad, idUsuario, observaciones);
+  },
+
+  async listarSolicitudesActividades(): Promise<ParticipacionItem[]> {
+    return campanaRepository.listarSolicitudesActividades();
+  },
+
+  async revisarSolicitudActividad(
+    idParticipacion: number,
+    estado: 'Confirmado' | 'Rechazado'
+  ): Promise<ParticipacionItem> {
+    const resultado = await campanaRepository.revisarSolicitudActividad(idParticipacion, estado);
+    if (resultado.tipo === 'no_encontrada') {
+      throw new AppError('Solicitud de actividad no encontrada', 404);
+    }
+    if (resultado.tipo === 'no_pendiente') {
+      throw new AppError('La solicitud ya fue revisada', 409);
+    }
+    if (resultado.tipo === 'sin_cupos') {
+      throw new AppError('No hay cupos disponibles para aprobar esta solicitud', 409);
+    }
+    if (resultado.tipo === 'actividad_cerrada') {
+      throw new AppError('No se puede aprobar una solicitud de una actividad o campaña finalizada', 409);
+    }
+    return resultado.participacion;
   },
 
   async desinscribirVoluntario(idActividad: number, idUsuario: number): Promise<void> {
@@ -136,6 +169,21 @@ export const campanaService = {
     data: RegistroAsistenciaDTO,
     marcadoPorId: number
   ): Promise<ParticipacionItem> {
-    return campanaRepository.registrarAsistencia(idParticipacion, data, marcadoPorId);
+    if (!data || typeof data.asistio !== 'boolean') {
+      throw new AppError('El valor de asistencia debe ser verdadero o falso', 400);
+    }
+    const estadoEsperado = data.asistio ? 'Asistio' : 'No_Asistio';
+    if (data.estado && data.estado !== estadoEsperado) {
+      throw new AppError('El estado indicado no coincide con el valor de asistencia', 400);
+    }
+    const participacion = await campanaRepository.registrarAsistencia(
+      idParticipacion,
+      data,
+      marcadoPorId
+    );
+    if (!participacion) {
+      throw new AppError('Solo se puede registrar asistencia a una participación aprobada', 409);
+    }
+    return participacion;
   },
 };

@@ -95,9 +95,11 @@ const construirRolData = (
     data.descripcion = valorDefinido(body.descripcion)
       ? String(body.descripcion).trim()
       : (actual?.descripcion ?? null);
-    // El estado solo lo modifica el flujo de revisión, nunca datos del perfil
-    // ni el payload del formulario administrativo.
-    data.estado_beneficiario = actual?.estado_beneficiario ?? 'Pendiente';
+    // El estado solo lo modifica el flujo de revisión en solicitudes propias;
+    // cuando un administrador asigna el rol directamente, queda verificado.
+    data.estado_beneficiario = permitirCamposAdmin
+      ? 'Verificado'
+      : (actual?.estado_beneficiario ?? 'Pendiente');
 
     const v = validarDatosBeneficiario({
       tipo_beneficiario: data.tipo_beneficiario || undefined,
@@ -141,9 +143,9 @@ const construirRolData = (
     : permitirCamposAdmin
       ? false
       : Boolean(actual?.es_coordinador);
-  // La aprobación se controla en la bandeja de revisión. Los formularios
-  // conservan el estado existente y nunca pueden promover la solicitud.
-  data.estado_voluntario = rol === 'Coordinador'
+  // La aprobación se controla en la bandeja de revisión para postulaciones;
+  // cuando un administrador asigna el rol directamente, queda aprobado.
+  data.estado_voluntario = rol === 'Coordinador' || permitirCamposAdmin
     ? 'Aprobado'
     : (actual?.estado_voluntario ?? 'Pendiente');
   const v = validarDatosVoluntario({
@@ -359,8 +361,8 @@ export const usuarioService = {
     const { nombre, paterno, materno, correo, telefono, contraseña, rol, estado, foto_url } = body;
 
     const rolesNormalizados = normalizarRolesUI(body.roles, rol);
-    const rolNormalizado = rolesNormalizados[0] || 'Donante';
-    if (!rolesNormalizados.length && !Array.isArray(body.roles)) {
+    const rolNormalizado = rolesNormalizados[0];
+    if (!rolNormalizado) {
       throw new AppError(`Rol inválido. Debe ser uno de: ${ROLES_VALIDOS.join(', ')}.`, 400);
     }
 
@@ -482,6 +484,10 @@ export const usuarioService = {
     return await usuarioRepository.obtenerSolicitudesVoluntarios(filtroEstado);
   },
 
+  async obtenerSolicitudesVoluntariosAdmin(filtroEstado?: string) {
+    return await usuarioRepository.obtenerSolicitudesVoluntariosAdmin(filtroEstado);
+  },
+
   async revisarSolicitudVoluntario(
     id_voluntario: number | string,
     nuevoEstado: string,
@@ -504,6 +510,39 @@ export const usuarioService = {
       revisorId,
       motivoRechazo
     );
+  },
+
+  async revisarSolicitudVoluntarioAdmin(
+    id_voluntario: number | string,
+    nuevoEstado: string,
+    revisorId: number,
+    motivoRechazo?: string
+  ) {
+    const estadoNorm = (nuevoEstado || '').toLowerCase().trim();
+    if (!['aprobado', 'rechazado'].includes(estadoNorm)) {
+      throw new AppError('El estado debe ser "Aprobado" o "Rechazado".', 400);
+    }
+    const estadoFinal = estadoNorm === 'aprobado' ? 'Aprobado' : 'Rechazado';
+    const motivo = motivoRechazo?.trim() || undefined;
+    if (estadoFinal === 'Rechazado' && !motivo) {
+      throw new AppError('Debes indicar el motivo del rechazo.', 400);
+    }
+    if (motivo && motivo.length > 1000) {
+      throw new AppError('El motivo del rechazo no puede superar 1000 caracteres.', 400);
+    }
+    if (Number(id_voluntario) === revisorId) {
+      throw new AppError('No puedes aprobar ni rechazar tu propia solicitud.', 400);
+    }
+    const usuario = await usuarioRepository.obtenerPorId(id_voluntario);
+    if (!usuario) throw new AppError('Solicitud de voluntariado no encontrada.', 404);
+    const resultado = await usuarioRepository.revisarSolicitudVoluntarioAdmin(
+      id_voluntario,
+      estadoFinal,
+      revisorId,
+      motivo
+    );
+    if (!resultado) throw new AppError('Solicitud de voluntariado no encontrada.', 404);
+    return resultado;
   },
 
   // ---------- Solicitudes de Beneficiarios ----------

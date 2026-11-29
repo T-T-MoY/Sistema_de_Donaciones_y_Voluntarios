@@ -1,10 +1,3 @@
-/**
- * ============================================================================
- * ARCHIVO: donacion.types.ts
- * TIPOS COMPARTIDOS del módulo Gestión de Donaciones (espejo del backend).
- * ============================================================================
- */
-
 export type TipoDonacion = 'ALIMENTO' | 'MATERIAL' | 'ECONOMICO';
 export type EstadoDonacion = 'REGISTRADA' | 'ASIGNADA_PARCIAL' | 'ASIGNADA_TOTAL' | 'ANULADA';
 export type EstadoMaterial = 'NUEVO' | 'USADO_BUEN_ESTADO' | 'REPARABLE';
@@ -12,8 +5,20 @@ export type MetodoPago = 'EFECTIVO' | 'TRANSFERENCIA' | 'DEPOSITO' | 'QR';
 export type Moneda = 'BOB' | 'USD';
 export type Modalidad = 'ONLINE' | 'PRESENCIAL';
 export type EstadoAsignacion = 'ACTIVA' | 'CANCELADA';
+export type TamanoCarga = 'PEQUENO' | 'MEDIANO' | 'GRANDE_PESADO';
+export type TipoTransporteRecojo =
+  | 'TRANSPORTE_PROPIO'
+  | 'BICICLETA'
+  | 'SCOOTER'
+  | 'MINIBUS_CORTO'
+  | 'MINIBUS_LARGO'
+  | 'TRUFI'
+  | 'TAXI'
+  | 'CAMION'
+  | 'OTRO';
+export type FinanciadoPor = 'NINGUNO' | 'DONANTE' | 'ASOCIACION';
+export type EstadoRecojo = 'PENDIENTE' | 'EN_CAMINO' | 'RECOGIDA' | 'ENTREGADA_ALMACEN';
 
-/** Roles canónicos (idénticos a los del JWT). */
 export type RolDonaciones = 'Administrador' | 'Donante' | 'Voluntario' | 'Beneficiario';
 
 export interface UnidadMedida {
@@ -29,9 +34,30 @@ export interface CategoriaDonacion {
   tipo: 'ALIMENTO' | 'MATERIAL';
 }
 
+export interface EstanteAlmacen {
+  id_estante: number;
+  codigo: string;
+  nombre: string;
+  pasillo: string;
+  nivel: string;
+  tipo_permitido: 'ALIMENTO' | 'MATERIAL' | 'TODOS';
+  capacidad_ref: string | null;
+  activo: boolean;
+}
+
+export interface TarifaTransporteBolivia {
+  tipo: TipoTransporteRecojo;
+  etiqueta: string;
+  tarifa_sugerida_bob: number;
+  sin_costo: boolean;
+  nota: string;
+}
+
 export interface CatalogosDonacion {
   categorias: CategoriaDonacion[];
   unidades: UnidadMedida[];
+  estantes: EstanteAlmacen[];
+  tarifas_transporte: TarifaTransporteBolivia[];
   monedas: Moneda[];
   metodos_pago: MetodoPago[];
   estados_material: EstadoMaterial[];
@@ -47,11 +73,45 @@ export interface CampanaResumen {
   fecha_fin: string;
 }
 
+export interface RecojoDetalle {
+  id_recojo: number;
+  id_donacion: number;
+  donacion_codigo?: string;
+  voluntario_usuario_id: number | null;
+  voluntario_nombre: string | null;
+  direccion_recojo: string;
+  latitud: number | null;
+  longitud: number | null;
+  descripcion_carga: string;
+  tamano_carga: TamanoCarga;
+  tipo_transporte: TipoTransporteRecojo;
+  costo_transporte_bob: number;
+  financiado_por: FinanciadoPor;
+  estado_recojo: EstadoRecojo;
+  fecha_recojo: string | null;
+  observaciones: string | null;
+  donante_nombre?: string | null;
+  tipo_donacion?: TipoDonacion;
+}
+
+export interface GastoRecojoItem {
+  id_gasto: number;
+  id_recojo: number;
+  id_donacion: number;
+  donacion_codigo: string;
+  voluntario_usuario_id: number | null;
+  voluntario_nombre: string | null;
+  monto_bob: number;
+  descripcion: string;
+  fecha_gasto: string;
+}
+
 export interface DonacionListaItem {
   id_donacion: number;
   codigo: string;
   tipo_donacion: TipoDonacion;
   modalidad: Modalidad;
+  es_anonima: boolean;
   cantidad: number;
   cantidad_recibida: number;
   unidad: string | null;
@@ -65,6 +125,9 @@ export interface DonacionListaItem {
   donante_usuario_id: number | null;
   donante_nombre: string | null;
   voluntario_usuario_id: number | null;
+  voluntario_nombre?: string | null;
+  tiene_recojo?: boolean;
+  estado_recojo?: EstadoRecojo | null;
   cantidad_asignada: number | null;
   saldo: number | null;
   cantidad_beneficiario: number | null;
@@ -111,6 +174,7 @@ export interface DonacionDetalle extends DonacionListaItem {
   moneda_codigo: Moneda | null;
   metodo_pago: MetodoPago | null;
   referencia_pago: string | null;
+  recojo: RecojoDetalle | null;
   asignaciones: AsignacionItem[];
   comprobante: ComprobanteItem | null;
 }
@@ -142,6 +206,18 @@ export interface DonanteBusqueda {
   correo: string;
   telefono: string | null;
   estado: string;
+  direccion: string | null;
+  ubi_latitud: number | null;
+  ubi_longitud: number | null;
+}
+
+export interface VoluntarioRecojo {
+  id_usuario: number;
+  nombre: string;
+  apellido: string;
+  correo: string;
+  telefono: string | null;
+  disponibilidad: string;
 }
 
 export interface BeneficiarioAsignable {
@@ -171,6 +247,8 @@ export interface ResumenReporte {
   por_estado: { estado: EstadoDonacion; cantidad_donaciones: number }[];
   economico: { moneda: string; registrado: number; asignado: number; saldo: number }[];
   bienes: { tipo: 'ALIMENTO' | 'MATERIAL'; unidad: string; registrado: number; asignado: number; saldo: number }[];
+  gastos_recojo_bob?: number;
+  gastos_recojo?: GastoRecojoItem[];
 }
 
 export interface ReporteDonaciones {
@@ -180,9 +258,9 @@ export interface ReporteDonaciones {
   generado_en: string;
 }
 
-/** Datos del formulario (todo como texto: se validan y convierten al enviar). */
 export interface DonacionFormValores {
   tipo_donacion: TipoDonacion | '';
+  es_anonima: boolean;
   cantidad: string;
   descripcion: string;
   campana_id: string;
@@ -195,10 +273,23 @@ export interface DonacionFormValores {
   moneda_codigo: Moneda;
   metodo_pago: MetodoPago | '';
   referencia_pago: string;
+  ingresar_almacen: boolean;
+  id_estante: string;
+  posicion_detalle: string;
+  requiere_recojo: boolean;
+  recojo_voluntario_id: string;
+  recojo_direccion: string;
+  recojo_latitud: number | null;
+  recojo_longitud: number | null;
+  recojo_descripcion_carga: string;
+  recojo_tamano_carga: TamanoCarga;
+  recojo_tipo_transporte: TipoTransporteRecojo;
+  recojo_costo_bob: string;
+  recojo_financiado_por: FinanciadoPor;
+  recojo_estado: EstadoRecojo;
+  recojo_observaciones: string;
 }
 
-
-/** Asignación con saldo pendiente de entrega física. */
 export interface EntregaPendienteItem {
   id_asignacion: number;
   donacion_id: number;
@@ -213,7 +304,6 @@ export interface EntregaPendienteItem {
   cantidad_disponible: number;
   unidad: string;
 }
-
 
 export interface EntregaHistorialItem {
   id_entrega: number;

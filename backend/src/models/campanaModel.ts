@@ -12,7 +12,7 @@ export type TipoActividad = (typeof TIPOS_ACTIVIDAD)[number];
 export const ESTADOS_ACTIVIDAD = ['Planificada', 'En_Curso', 'Finalizada', 'Cancelada'] as const;
 export type EstadoActividad = (typeof ESTADOS_ACTIVIDAD)[number];
 
-export const ESTADOS_PARTICIPACION = ['Inscrito', 'Confirmado', 'Asistio', 'No_Asistio', 'Cancelado'] as const;
+export const ESTADOS_PARTICIPACION = ['Pendiente', 'Inscrito', 'Confirmado', 'Rechazado', 'Asistio', 'No_Asistio', 'Cancelado'] as const;
 export type EstadoParticipacion = (typeof ESTADOS_PARTICIPACION)[number];
 
 export interface Campana {
@@ -65,7 +65,7 @@ export interface Actividad {
   fecha_creacion: string;
   fecha_actualizacion: string;
   // Campos derivados / relaciones
-  campanas_asociadas?: { id_campana: number; nombre: string }[];
+  campanas_asociadas?: { id_campana: number; nombre: string; estado?: EstadoCampana }[];
   voluntarios_inscritos?: number;
   cupos_disponibles?: number;
   mi_participacion?: ParticipacionItem | null;
@@ -98,6 +98,10 @@ export interface ParticipacionItem {
   actividad_nombre?: string;
   actividad_fecha?: string;
   actividad_lugar?: string;
+  actividad_hora_inicio?: string;
+  actividad_hora_fin?: string;
+  actividad_cupo_maximo?: number;
+  actividad_cupos_disponibles?: number;
   fecha_inscripcion: string;
   asistio: boolean;
   estado: EstadoParticipacion;
@@ -107,9 +111,16 @@ export interface ParticipacionItem {
   marcado_por_usuario_id: number | null;
 }
 
+export type ResultadoRevisionSolicitudActividad =
+  | { tipo: 'no_encontrada' }
+  | { tipo: 'no_pendiente' }
+  | { tipo: 'sin_cupos' }
+  | { tipo: 'actividad_cerrada' }
+  | { tipo: 'actualizada'; participacion: ParticipacionItem };
+
 export interface RegistroAsistenciaDTO {
   asistio: boolean;
-  estado?: EstadoParticipacion;
+  estado?: 'Asistio' | 'No_Asistio';
   horas_acreditadas?: number;
   observaciones?: string;
 }

@@ -59,7 +59,7 @@ const CalendarioSemanal = ({
             return (
               <div
                 key={dia.valor}
-                className="flex min-h-[220px] flex-col rounded-xl border border-border bg-surface"
+                className="flex min-h-[220px] flex-col overflow-hidden rounded-xl border border-border bg-surface"
               >
                 <div className="flex items-center justify-between gap-1 border-b border-border bg-surface-sunken px-2 py-2.5">
                   <span className="truncate text-[11px] font-bold uppercase tracking-[0.06em] text-text">
