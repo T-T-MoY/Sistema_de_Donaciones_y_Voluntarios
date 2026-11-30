@@ -7,11 +7,16 @@ export interface FichaBeneficiario {
   tipo_documento: string;
   documento: string;
   tipo_beneficiario: string;
+  latitud?: number | null;
+  longitud?: number | null;
   direccion: string;
   necesidad: string;
   descripcion: string | null;
   estado: string;
   estado_cuenta: string;
+  tipo_documento_complementario?: string | null;
+  documento_complementario?: string | null;
+  foto_perfil?: string | null;
 }
 export type FichaDatos = Omit<
   FichaBeneficiario,
@@ -25,6 +30,7 @@ export interface EvaluacionAyuda {
   administrador_nombre: string;
 }
 export interface AdjuntoAyuda {
+  revision: string;
   id_adjunto: number;
   nombre: string;
   mime: string;
@@ -38,6 +44,8 @@ export interface SolicitudAyuda {
   documento: string;
   estado_beneficiario: string;
   necesidad: string;
+  latitud?: number | null;
+  longitud?: number | null;
   direccion: string;
   tipo_beneficiario: string;
   tipo_ayuda: string;
@@ -66,7 +74,18 @@ export interface EventoApoyo {
   actor_nombre: string;
   fecha: string;
 }
-export interface ApoyoAyuda {
+interface DetalleEntrega {
+  id_actividad?: number | null;
+  actividad_nombre?: string | null;
+  cantidad?: string | number | null;
+  unidad?: string | null;
+  lugar_entrega?: string | null;
+  latitud?: number | null;
+  longitud?: number | null;
+  id_asignacion?: number | null;
+  donacion_codigo?: string | null;
+}
+export interface ApoyoAyuda extends DetalleEntrega {
   id_apoyo: number;
   codigo: string;
   id_solicitud: number;
@@ -83,6 +102,7 @@ export interface ApoyoAyuda {
   estado: 'Pendiente' | 'Preparada' | 'Entregada';
   fecha_programada: string | null;
   fecha_entrega: string | null;
+  firma_recepcion: string | null;
   creado_en: string;
   version: number;
   historial?: EventoApoyo[];
@@ -97,18 +117,33 @@ export interface EvidenciaEntrega {
   creado_en: string;
   autor_nombre: string;
 }
-export interface ApoyoDatos {
+export interface ApoyoDatos extends DetalleEntrega {
   id_solicitud: number;
-  id_campana: number;
   tipo_apoyo: string;
   descripcion: string;
   responsable_id: number;
   fecha_programada: string | null;
   fecha_entrega?: string | null;
+  firma_recepcion?: string | null;
   estado?: string;
   version?: number;
 }
 export interface CatalogosAyuda {
+  actividades: {
+    id_actividad: number;
+    nombre: string;
+    solicitud_ayuda_id: number | null;
+  }[];
+  asignaciones: {
+    id_asignacion: number;
+    beneficiario_usuario_id: number;
+    solicitud_ayuda_id: number | null;
+    donacion_codigo: string;
+    nombre_item: string;
+    cantidad_pendiente: number;
+    cantidad_reservada: number;
+    unidad: string;
+  }[];
   tipos_ayuda: string[];
   campanas: {
     id_campana: number;

@@ -1,6 +1,8 @@
 import { useState, ChangeEvent, FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import axios from 'axios';
+import authApi from '../api/auth.api';
+import { API_URL } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import IconLogo from '../assets/logo.svg?react';
 import FieldError from '../components/ui/FieldError';
@@ -118,20 +120,21 @@ const Login = () => {
         setCargando(true);
 
         try {
-            const apiUrl = import.meta.env.VITE_API_URL || 'http://localhost:4000/api';
-            const respuesta = await axios.post(`${apiUrl}/auth/login`, {
+            const respuesta = await authApi.login({
                 correo: formData.correo.toLowerCase().trim(),
                 contraseña: formData.contraseña
             });
 
-            login(respuesta.data.token);
+            login(respuesta.token);
             void navigate('/dashboard');
 
         } catch (err: any) {
-            if (err.response?.data?.error) {
+            if (axios.isAxiosError(err) && !err.response) {
+                setError(`No se pudo contactar al backend (${API_URL}). Verificá que esté ejecutándose en el puerto 4000 y que /api/health responda.`);
+            } else if (axios.isAxiosError(err) && err.response?.data?.error) {
                 setError(err.response.data.error);
             } else {
-                setError('Error al conectar con el servidor.');
+                setError('Ocurrió un error inesperado al iniciar sesión. Revisá la consola del backend.');
             }
         } finally {
             setCargando(false);

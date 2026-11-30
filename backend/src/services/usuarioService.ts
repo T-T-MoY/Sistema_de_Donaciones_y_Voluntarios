@@ -6,6 +6,7 @@
 // ============================================================================
 import bcrypt from 'bcrypt';
 import jwt from 'jsonwebtoken';
+import { enviarCorreo } from '../config/mailer';
 
 import { usuarioRepository, normalizarRol } from '../repositories/usuarioRepository';
 import { AppError } from '../utils/AppError';
@@ -95,9 +96,11 @@ const construirRolData = (
     data.descripcion = valorDefinido(body.descripcion)
       ? String(body.descripcion).trim()
       : (actual?.descripcion ?? null);
-    // El estado solo lo modifica el flujo de revisión, nunca datos del perfil
-    // ni el payload del formulario administrativo.
-    data.estado_beneficiario = actual?.estado_beneficiario ?? 'Pendiente';
+    // El estado solo lo modifica el flujo de revisión en solicitudes propias;
+    // cuando un administrador asigna el rol directamente, queda verificado.
+    data.estado_beneficiario = permitirCamposAdmin
+      ? 'Verificado'
+      : (actual?.estado_beneficiario ?? 'Pendiente');
 
     const v = validarDatosBeneficiario({
       tipo_beneficiario: data.tipo_beneficiario || undefined,
@@ -141,9 +144,9 @@ const construirRolData = (
     : permitirCamposAdmin
       ? false
       : Boolean(actual?.es_coordinador);
-  // La aprobación se controla en la bandeja de revisión. Los formularios
-  // conservan el estado existente y nunca pueden promover la solicitud.
-  data.estado_voluntario = rol === 'Coordinador'
+  // La aprobación se controla en la bandeja de revisión para postulaciones;
+  // cuando un administrador asigna el rol directamente, queda aprobado.
+  data.estado_voluntario = rol === 'Coordinador' || permitirCamposAdmin
     ? 'Aprobado'
     : (actual?.estado_voluntario ?? 'Pendiente');
   const v = validarDatosVoluntario({
@@ -359,8 +362,8 @@ export const usuarioService = {
     const { nombre, paterno, materno, correo, telefono, contraseña, rol, estado, foto_url } = body;
 
     const rolesNormalizados = normalizarRolesUI(body.roles, rol);
-    const rolNormalizado = rolesNormalizados[0] || 'Donante';
-    if (!rolesNormalizados.length && !Array.isArray(body.roles)) {
+    const rolNormalizado = rolesNormalizados[0];
+    if (!rolNormalizado) {
       throw new AppError(`Rol inválido. Debe ser uno de: ${ROLES_VALIDOS.join(', ')}.`, 400);
     }
 
@@ -532,14 +535,14 @@ export const usuarioService = {
       throw new AppError('No puedes aprobar ni rechazar tu propia solicitud.', 400);
     }
     const usuario = await usuarioRepository.obtenerPorId(id_voluntario);
-    if (!usuario) throw new AppError('Solicitud de voluntariado no encontrada.', 404);
+    if (!usuario) throw new AppError('Solicitud de voluntariado no encontrada', 404);
     const resultado = await usuarioRepository.revisarSolicitudVoluntarioAdmin(
       id_voluntario,
       estadoFinal,
       revisorId,
       motivo
     );
-    if (!resultado) throw new AppError('Solicitud de voluntariado no encontrada.', 404);
+    if (!resultado) throw new AppError('Solicitud de voluntariado no encontrada', 404);
     return resultado;
   },
 
@@ -555,21 +558,46 @@ export const usuarioService = {
     motivoRechazo?: string
   ) {
     const estadoNorm = (nuevoEstado || '').toLowerCase().trim();
-    if (!['verificado', 'rechazado'].includes(estadoNorm)) {
-      throw new AppError('El estado debe ser "Verificado" o "Rechazado".', 400);
+    if (!['verificado', 'rechazado', 'corregir'].includes(estadoNorm)) {
+      throw new AppError('El estado debe ser "Verificado", "Rechazado" o "Corregir".', 400);
     }
-    const estadoFinal = estadoNorm === 'verificado' ? 'Verificado' : 'Rechazado';
+    const estadoFinal = estadoNorm === 'verificado'
+      ? 'Verificado'
+      : estadoNorm === 'rechazado'
+        ? 'Rechazado'
+        : 'Corregir';
     if (Number(id_beneficiario) === revisorId) {
       throw new AppError('No puedes aprobar ni rechazar tu propia solicitud.', 400);
     }
     const usuario = await usuarioRepository.obtenerPorId(id_beneficiario);
     if (!usuario) throw new AppError('Solicitud de beneficiario no encontrada.', 404);
-    return await usuarioRepository.revisarSolicitudBeneficiario(
+    const resultado = await usuarioRepository.revisarSolicitudBeneficiario(
       id_beneficiario,
       estadoFinal,
       revisorId,
       motivoRechazo
     );
+
+    if (usuario.correo) {
+      const asunto = estadoFinal === 'Verificado'
+        ? 'Solicitud de beneficiario aprobada'
+        : estadoFinal === 'Rechazado'
+          ? 'Solicitud de beneficiario rechazada'
+          : 'Solicitud de beneficiario requiere corrección';
+      const detalle = motivoRechazo?.trim()
+        ? `Motivo: ${motivoRechazo.trim()}`
+        : 'Puedes consultar el detalle desde tu cuenta en la plataforma.';
+      try {
+        await enviarCorreo({
+          to: usuario.correo,
+          subject: asunto,
+          text: `Hola ${usuario.nombre || ''}, ${detalle}`,
+        });
+      } catch (error) {
+        console.warn('[Beneficiarios] No se pudo enviar el correo de revisión:', error);
+      }
+    }
+    return resultado;
   },
 
   // ---------- Postulaciones desde Dashboard ----------
@@ -590,7 +618,7 @@ export const usuarioService = {
     return solicitud;
   },
 
-  async postularBeneficiario(id_usuario: number, body: Record<string, any>) {
+  async postularBeneficiario(id_usuario: number, body: Record<string, any>, archivos: Express.Multer.File[] = []) {
     if (!id_usuario) throw new AppError('Usuario no autenticado', 401);
     const usuario = await usuarioRepository.obtenerPorId(id_usuario);
     if (!usuario) throw new AppError('Usuario no encontrado', 404);
@@ -601,14 +629,27 @@ export const usuarioService = {
     if (!documento || !direccion || !necesidad) {
       throw new AppError('Documento (CI/NIT), dirección y necesidad son requeridos.', 400);
     }
+    if (!archivos.length) {
+      throw new AppError('Adjunta al menos un documento de respaldo (CI, NIT o fotografía).', 400);
+    }
+    const existente = await usuarioRepository.obtenerPorDocumento(String(documento).trim());
+    if (existente && Number(existente.id_usuario) !== id_usuario) {
+      throw new AppError('Este CI/NIT ya está registrado en otra solicitud o ficha.', 409);
+    }
     const solicitud = await usuarioRepository.postularBeneficiario(id_usuario, {
       tipo_beneficiario: tipo_beneficiario || 'Persona',
       documento: String(documento).trim(),
       direccion: String(direccion).trim(),
       necesidad: String(necesidad).trim(),
       descripcion: descripcion ? String(descripcion).trim() : null,
-    });
+    }, archivos);
     if (!solicitud) throw new AppError(usuario.estado_beneficiario === 'Pendiente' ? 'Tu solicitud de beneficiario ya está pendiente.' : 'Ya tienes el rol Beneficiario verificado.', 400);
     return solicitud;
+  },
+
+  async obtenerDocumentoBeneficiario(id: number | string) {
+    const documento = await usuarioRepository.obtenerDocumentoBeneficiario(id);
+    if (!documento) throw new AppError('Documento no encontrado.', 404);
+    return documento;
   },
 };

@@ -10,10 +10,15 @@ export interface FichaBeneficiario {
   tipo_documento: string;
   documento: string;
   tipo_beneficiario: string;
+  latitud?: number | null;
+  longitud?: number | null;
   direccion: string;
   necesidad: string;
   descripcion: string;
   estado: string;
+  tipo_documento_complementario?: string | null;
+  documento_complementario?: string | null;
+  foto_perfil?: string | null;
 }
 export interface SolicitudCrear {
   beneficiario_usuario_id: number;
@@ -27,6 +32,7 @@ export interface ApoyoDatos {
   descripcion: string;
   responsable_id: number;
   fecha_programada: string | null;
+  firma_recepcion?: string | null;
 }
 export const TIPOS_AYUDA = [
   'Alimentaria',

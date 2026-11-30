@@ -1,31 +1,22 @@
-/**
- * ============================================================================
- * ARCHIVO: DonacionFormModal.tsx
- * COMPONENTE: Formulario de donación en tres modos:
- *   - 'propia'     → Donante registra su donación (CU Registrar donación).
- *   - 'presencial' → Voluntario/Administrador registra por un donante
- *                    (CU Registrar donación presencial: búsqueda + confirmación).
- *   - 'editar'     → Administrador corrige una donación (CU Modificar donación):
- *                    tipo, donante y fecha bloqueados; control de versión.
- * Tras registrar muestra el comprobante para descargar.
- * ============================================================================
- */
-
 import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import ModalBase from './ModalBase';
 import FieldError from '../ui/FieldError';
+import { MapaSelectorUbicacion } from './MapaRecojo';
 import { useToast } from '../../context/ToastContext';
 import donacionApi, { leerError } from '../../api/donacion.api';
 import { descargarComprobante } from '../../utils/comprobantePdf';
 import {
   ETIQUETA_ESTADO_MATERIAL,
+  ETIQUETA_ESTADO_RECOJO,
   ETIQUETA_METODO_PAGO,
+  ETIQUETA_TAMANO_CARGA,
   ETIQUETA_TIPO,
   formatoFecha,
   mananaBolivia,
 } from '../../utils/donacionFormat';
 import {
   construirPayload,
+  TRANSPORTES_SIN_COSTO,
   validarDonacionForm,
   valoresIniciales,
   type ErroresForm,
@@ -37,7 +28,12 @@ import type {
   DonacionDetalle,
   DonacionFormValores,
   DonanteBusqueda,
+  EstadoRecojo,
+  FinanciadoPor,
+  TamanoCarga,
   TipoDonacion,
+  TipoTransporteRecojo,
+  VoluntarioRecojo,
 } from '../../types/donacion.types';
 import { btnPrimario, btnSecundario, claseEtiqueta, claseInput, claseInputError, claseTituloSeccion } from './estilos';
 
@@ -46,15 +42,9 @@ export type ModoFormulario = 'propia' | 'presencial' | 'editar';
 interface Props {
   isOpen: boolean;
   modo: ModoFormulario;
-  /** Solo en modo 'editar'. */
   donacion?: DonacionDetalle | null;
-  /**
-   * Sprint 3 — ID de campaña pre-seleccionada cuando el usuario viene desde
-   * /campanas → "Donar a esta Campaña". Solo aplica en modo 'propia'.
-   */
   campanaIdInicial?: number;
   onClose: () => void;
-  /** Se invoca tras guardar con éxito (para refrescar listados). */
   onGuardado: () => void;
 }
 
@@ -69,6 +59,7 @@ const iconoTipo: Record<TipoDonacion, string> = {
 const desdeDetalle = (d: DonacionDetalle): DonacionFormValores => ({
   ...valoresIniciales(),
   tipo_donacion: d.tipo_donacion,
+  es_anonima: Boolean(d.es_anonima),
   cantidad: d.tipo_donacion === 'ECONOMICO' ? '' : String(d.cantidad),
   descripcion: d.descripcion ?? '',
   campana_id: d.campana_id ? String(d.campana_id) : '',
@@ -81,6 +72,7 @@ const desdeDetalle = (d: DonacionDetalle): DonacionFormValores => ({
   moneda_codigo: d.moneda_codigo ?? 'BOB',
   metodo_pago: d.metodo_pago ?? '',
   referencia_pago: d.referencia_pago ?? '',
+  ingresar_almacen: false,
 });
 
 interface CampoProps {
@@ -92,8 +84,6 @@ interface CampoProps {
   children: ReactNode;
 }
 
-/** Definido FUERA del componente principal: si se declarara adentro, React lo
- *  remontaría en cada tecla y los inputs perderían el foco. */
 const Campo = ({ campo, etiqueta, errores, intento, requerido = true, children }: CampoProps) => (
   <div>
     <label htmlFor={`f-${campo}`} className={claseEtiqueta}>
@@ -109,6 +99,7 @@ const DonacionFormModal = ({ isOpen, modo, donacion, campanaIdInicial, onClose, 
 
   const [catalogos, setCatalogos] = useState<CatalogosDonacion | null>(null);
   const [campanas, setCampanas] = useState<CampanaResumen[]>([]);
+  const [voluntarios, setVoluntarios] = useState<VoluntarioRecojo[]>([]);
   const [valores, setValores] = useState<DonacionFormValores>(valoresIniciales());
   const [errores, setErrores] = useState<ErroresForm>({});
   const [erroresServidor, setErroresServidor] = useState<string[]>([]);
@@ -117,26 +108,41 @@ const DonacionFormModal = ({ isOpen, modo, donacion, campanaIdInicial, onClose, 
   const [guardando, setGuardando] = useState(false);
   const [errorCarga, setErrorCarga] = useState('');
 
-  // Presencial: búsqueda y selección del donante
   const [busqueda, setBusqueda] = useState('');
   const [resultados, setResultados] = useState<DonanteBusqueda[] | null>(null);
   const [buscando, setBuscando] = useState(false);
   const [errorBusqueda, setErrorBusqueda] = useState('');
   const [donante, setDonante] = useState<DonanteBusqueda | null>(null);
 
-  // Resultado del registro (comprobante)
+  const [mostrarNuevoDonante, setMostrarNuevoDonante] = useState(false);
+  const [nuevoNombre, setNuevoNombre] = useState('');
+  const [nuevoApellido, setNuevoApellido] = useState('');
+  const [nuevoCorreo, setNuevoCorreo] = useState('');
+  const [nuevoTelefono, setNuevoTelefono] = useState('');
+  const [nuevaDireccion, setNuevaDireccion] = useState('');
+  const [nuevaLat, setNuevaLat] = useState<number | null>(null);
+  const [nuevaLng, setNuevaLng] = useState<number | null>(null);
+  const [creandoDonante, setCreandoDonante] = useState(false);
+  const [errorNuevoDonante, setErrorNuevoDonante] = useState('');
+
   const [registrada, setRegistrada] = useState<{ id: number; codigo: string; comprobante: ComprobanteItem } | null>(null);
   const [descargando, setDescargando] = useState(false);
   const [fotos, setFotos] = useState<File[]>([]);
 
-  const edicion = modo === 'editar';
+  const [ubicacionCasa, setUbicacionCasa] = useState<{
+    direccion: string | null;
+    lat: number | null;
+    lng: number | null;
+  } | null>(null);
+  const [origenDireccion, setOrigenDireccion] = useState<'CASA' | 'OTRA'>('CASA');
 
-  // --------------------------------------------------------------- carga inicial
+  const edicion = modo === 'editar';
+  const esPresencial = modo === 'presencial';
+
   useEffect(() => {
     if (!isOpen) return;
     let vivo = true;
 
-    // Inicializar valores: si hay campanaIdInicial, pre-seleccionarla
     const valoresBase = edicion && donacion ? desdeDetalle(donacion) : valoresIniciales();
     if (campanaIdInicial && !edicion) {
       valoresBase.campana_id = String(campanaIdInicial);
@@ -152,14 +158,45 @@ const DonacionFormModal = ({ isOpen, modo, donacion, campanaIdInicial, onClose, 
     setResultados(null);
     setErrorBusqueda('');
     setDonante(null);
+    setMostrarNuevoDonante(false);
+    setNuevoNombre('');
+    setNuevoApellido('');
+    setNuevoCorreo('');
+    setNuevoTelefono('');
+    setNuevaDireccion('');
+    setNuevaLat(null);
+    setNuevaLng(null);
+    setErrorNuevoDonante('');
     setErrorCarga('');
+    setUbicacionCasa(null);
+    setOrigenDireccion('CASA');
     setCargandoCat(true);
 
-    Promise.all([donacionApi.catalogos(), donacionApi.campanasActivas()])
-      .then(([cat, camp]) => {
+    const promesas: Promise<unknown>[] = [donacionApi.catalogos(), donacionApi.campanasActivas()];
+    if (esPresencial) promesas.push(donacionApi.voluntariosRecojo().catch(() => []));
+    else if (!edicion) promesas.push(donacionApi.miUbicacion().catch(() => null));
+
+    Promise.all(promesas)
+      .then(([cat, camp, extra]) => {
         if (!vivo) return;
-        setCatalogos(cat);
-        setCampanas(camp);
+        setCatalogos(cat as CatalogosDonacion);
+        setCampanas(camp as CampanaResumen[]);
+        if (esPresencial && Array.isArray(extra)) {
+          setVoluntarios(extra as VoluntarioRecojo[]);
+        } else if (!esPresencial && extra && typeof extra === 'object') {
+          const u = extra as { direccion: string | null; ubi_latitud: number | null; ubi_longitud: number | null };
+          const tieneCasa = Boolean(u.direccion || (u.ubi_latitud !== null && u.ubi_longitud !== null));
+          setUbicacionCasa({ direccion: u.direccion, lat: u.ubi_latitud, lng: u.ubi_longitud });
+          setOrigenDireccion(tieneCasa ? 'CASA' : 'OTRA');
+          if (tieneCasa) {
+            setValores((prev) => ({
+              ...prev,
+              recojo_direccion: u.direccion ?? '',
+              recojo_latitud: u.ubi_latitud,
+              recojo_longitud: u.ubi_longitud,
+            }));
+          }
+        }
       })
       .catch((e) => vivo && setErrorCarga(leerError(e).mensaje))
       .finally(() => vivo && setCargandoCat(false));
@@ -167,44 +204,108 @@ const DonacionFormModal = ({ isOpen, modo, donacion, campanaIdInicial, onClose, 
     return () => {
       vivo = false;
     };
-  }, [isOpen, edicion, donacion, campanaIdInicial]);
+  }, [isOpen, edicion, donacion, campanaIdInicial, esPresencial]);
+
+  const seleccionarDonante = (d: DonanteBusqueda) => {
+    setDonante(d);
+    setResultados(null);
+    setMostrarNuevoDonante(false);
+    const tieneCasa = Boolean(d.direccion || (d.ubi_latitud !== null && d.ubi_longitud !== null));
+    setUbicacionCasa({ direccion: d.direccion, lat: d.ubi_latitud, lng: d.ubi_longitud });
+    setOrigenDireccion(tieneCasa ? 'CASA' : 'OTRA');
+    setValores((prev) => ({
+      ...prev,
+      recojo_direccion: d.direccion || '',
+      recojo_latitud: d.ubi_latitud ?? null,
+      recojo_longitud: d.ubi_longitud ?? null,
+    }));
+  };
+
+  const cambiarOrigenDireccion = (origen: 'CASA' | 'OTRA') => {
+    setOrigenDireccion(origen);
+    if (origen === 'CASA' && ubicacionCasa) {
+      setValores((prev) => ({
+        ...prev,
+        recojo_direccion: ubicacionCasa.direccion || '',
+        recojo_latitud: ubicacionCasa.lat,
+        recojo_longitud: ubicacionCasa.lng,
+      }));
+    } else if (origen === 'OTRA') {
+      setValores((prev) => ({
+        ...prev,
+        recojo_direccion: '',
+        recojo_latitud: null,
+        recojo_longitud: null,
+      }));
+    }
+  };
 
   const cambiar = useCallback(
     <K extends keyof DonacionFormValores>(campo: K, valor: DonacionFormValores[K]): void => {
       setValores((prev) => {
-        const sig = { ...prev, [campo]: valor };
-        // Al cambiar de tipo se limpian los campos propios del tipo anterior.
         if (campo === 'tipo_donacion') {
           return {
             ...valoresIniciales(),
             tipo_donacion: valor as DonacionFormValores['tipo_donacion'],
+            es_anonima: prev.es_anonima,
             descripcion: prev.descripcion,
             campana_id: prev.campana_id,
+            ingresar_almacen: valor !== 'ECONOMICO',
+            requiere_recojo: prev.requiere_recojo,
+            recojo_voluntario_id: prev.recojo_voluntario_id,
+            recojo_direccion: prev.recojo_direccion,
+            recojo_latitud: prev.recojo_latitud,
+            recojo_longitud: prev.recojo_longitud,
+            recojo_descripcion_carga: prev.recojo_descripcion_carga,
+            recojo_tamano_carga: prev.recojo_tamano_carga,
+            recojo_tipo_transporte: prev.recojo_tipo_transporte,
+            recojo_costo_bob: prev.recojo_costo_bob,
+            recojo_financiado_por: prev.recojo_financiado_por,
+            recojo_estado: prev.recojo_estado,
+            recojo_observaciones: prev.recojo_observaciones,
           };
         }
-        return sig;
+        return { ...prev, [campo]: valor };
       });
       setErroresServidor([]);
       if (intento && catalogos) {
-        // Revalida en vivo después del primer intento de envío
         setErrores((prevE) => {
           const nuevos = validarDonacionForm({ ...valores, [campo]: valor }, catalogos, {
             vencimientoOriginal: donacion?.fecha_vencimiento,
+            esPresencial,
           });
           return { ...prevE, [campo]: nuevos[campo] };
         });
       }
     },
-    [intento, catalogos, valores, donacion]
+    [intento, catalogos, valores, donacion, esPresencial]
   );
+
+  const cambiarTransporte = (tipo: TipoTransporteRecojo) => {
+    const tarifa = catalogos?.tarifas_transporte.find((t) => t.tipo === tipo);
+    const sinCosto = TRANSPORTES_SIN_COSTO.includes(tipo);
+    setValores((prev) => ({
+      ...prev,
+      recojo_tipo_transporte: tipo,
+      recojo_costo_bob: sinCosto ? '0' : String(tarifa?.tarifa_sugerida_bob ?? 0),
+      recojo_financiado_por: sinCosto ? 'NINGUNO' : (prev.recojo_financiado_por === 'NINGUNO' ? 'ASOCIACION' : prev.recojo_financiado_por),
+    }));
+  };
 
   const categoriasDelTipo = useMemo(
     () => (catalogos && valores.tipo_donacion ? catalogos.categorias.filter((c) => c.tipo === valores.tipo_donacion) : []),
     [catalogos, valores.tipo_donacion]
   );
+  const estantesFiltrados = useMemo(() => {
+    if (!catalogos) return [];
+    if (valores.tipo_donacion === 'ALIMENTO' || valores.tipo_donacion === 'MATERIAL') {
+      return catalogos.estantes.filter((e) => e.tipo_permitido === 'TODOS' || e.tipo_permitido === valores.tipo_donacion);
+    }
+    return catalogos.estantes;
+  }, [catalogos, valores.tipo_donacion]);
+
   const unidadElegida = catalogos?.unidades.find((u) => String(u.id_unidad) === valores.unidad_medida_id);
 
-  // --------------------------------------------------------------- presencial
   const buscarDonante = async (): Promise<void> => {
     setErrorBusqueda('');
     setResultados(null);
@@ -222,44 +323,100 @@ const DonacionFormModal = ({ isOpen, modo, donacion, campanaIdInicial, onClose, 
     }
   };
 
-  // --------------------------------------------------------------- envío
+  const registrarNuevoDonante = async (): Promise<void> => {
+    setErrorNuevoDonante('');
+    if (!nuevoNombre.trim() || !nuevoApellido.trim() || !nuevoCorreo.trim()) {
+      setErrorNuevoDonante('Nombre, apellido y correo son obligatorios.');
+      return;
+    }
+    setCreandoDonante(true);
+    try {
+      const r = await donacionApi.crearDonanteRapido({
+        nombre: nuevoNombre.trim(),
+        apellido: nuevoApellido.trim(),
+        correo: nuevoCorreo.trim(),
+        telefono: nuevoTelefono.trim() || undefined,
+        direccion: nuevaDireccion.trim() || undefined,
+        ubi_latitud: nuevaLat,
+        ubi_longitud: nuevaLng,
+      });
+      seleccionarDonante(r.donante);
+      exito(`Donante ${r.donante.nombre} ${r.donante.apellido} registrado y seleccionado.`, 'Donante creado');
+    } catch (e) {
+      const info = leerError(e);
+      setErrorNuevoDonante(info.errores.length ? info.errores.join(' ') : info.mensaje);
+    } finally {
+      setCreandoDonante(false);
+    }
+  };
+
+  const alElegirFotos = (filesList: FileList | null) => {
+    if (!filesList) return;
+    const seleccionadas = Array.from(filesList).slice(0, 5);
+    setFotos((prev) => [...prev, ...seleccionadas].slice(0, 5));
+  };
+
+  const quitarFoto = (idx: number) => {
+    setFotos((prev) => prev.filter((_, i) => i !== idx));
+  };
+
   const enviar = async (ev: FormEvent): Promise<void> => {
     ev.preventDefault();
     if (!catalogos || guardando) return;
     setIntento(true);
     setErroresServidor([]);
 
-    const e = validarDonacionForm(valores, catalogos, { vencimientoOriginal: donacion?.fecha_vencimiento });
+    const e = validarDonacionForm(valores, catalogos, {
+      vencimientoOriginal: donacion?.fecha_vencimiento,
+      esPresencial,
+    });
     setErrores(e);
     if (Object.keys(e).length > 0) return;
 
     setGuardando(true);
     try {
-      const payload = construirPayload(valores);
+      const payload = construirPayload(valores, esPresencial);
       if (edicion && donacion) {
         await donacionApi.modificar(donacion.id_donacion, { ...payload, version: donacion.version });
-        let errorFotos = false;
         if (fotos.length) {
           try {
             await donacionApi.subirFotos(donacion.id_donacion, fotos);
           } catch (errorFoto) {
-            errorFotos = true;
             toastError(leerError(errorFoto).mensaje || 'No se pudieron guardar las fotografías.', 'Fotografías pendientes');
           }
         }
-        if (!errorFotos) exito('La donación se actualizó correctamente.', 'Cambios guardados');
-        else exito('Los datos se actualizaron; revisa el aviso de fotografías pendientes.', 'Donación actualizada');
+        exito('La donación se actualizó correctamente.', 'Cambios guardados');
         onGuardado();
         onClose();
-      } else if (modo === 'presencial' && donante) {
-        const r = await donacionApi.registrarPresencial({ ...payload, donante_usuario_id: donante.id_usuario });
-        if (fotos.length) { try { await donacionApi.subirFotos(r.donacion.id_donacion, fotos); } catch { toastError('La donación se registró, pero no se pudieron guardar las fotografías. Puedes volver a adjuntarlas desde el detalle.', 'Fotografías pendientes'); } }
+      } else if (esPresencial) {
+        if (!valores.es_anonima && !donante) {
+          setErroresServidor(['Selecciona un donante, regístralo aquí o marca la donación como anónima.']);
+          setGuardando(false);
+          return;
+        }
+        const r = await donacionApi.registrarPresencial({
+          ...payload,
+          donante_usuario_id: valores.es_anonima ? null : donante?.id_usuario,
+        });
+        if (fotos.length) {
+          try {
+            await donacionApi.subirFotos(r.donacion.id_donacion, fotos);
+          } catch {
+            toastError('La donación se registró, pero no se pudieron guardar las fotografías. Puedes volver a adjuntarlas desde el detalle.', 'Fotografías pendientes');
+          }
+        }
         setRegistrada({ id: r.donacion.id_donacion, codigo: r.donacion.codigo, comprobante: r.comprobante });
-        exito(`Donación ${r.donacion.codigo} registrada.`, 'Registro exitoso');
+        exito(`Donación ${r.donacion.codigo} registrada${valores.ingresar_almacen && valores.tipo_donacion !== 'ECONOMICO' ? ' e ingresada al almacén' : ''}.`, 'Registro exitoso');
         onGuardado();
       } else {
         const r = await donacionApi.registrar(payload);
-        if (fotos.length) { try { await donacionApi.subirFotos(r.donacion.id_donacion, fotos); } catch { toastError('La donación se registró, pero no se pudieron guardar las fotografías. Puedes volver a adjuntarlas desde el detalle.', 'Fotografías pendientes'); } }
+        if (fotos.length) {
+          try {
+            await donacionApi.subirFotos(r.donacion.id_donacion, fotos);
+          } catch {
+            toastError('La donación se registró, pero no se pudieron guardar las fotografías.', 'Fotografías pendientes');
+          }
+        }
         setRegistrada({ id: r.donacion.id_donacion, codigo: r.donacion.codigo, comprobante: r.comprobante });
         exito(`Donación ${r.donacion.codigo} registrada. ¡Gracias por tu aporte!`, 'Registro exitoso');
         onGuardado();
@@ -268,7 +425,7 @@ const DonacionFormModal = ({ isOpen, modo, donacion, campanaIdInicial, onClose, 
       const info = leerError(err);
       if (info.errores.length > 0) setErroresServidor(info.errores);
       else setErroresServidor([info.mensaje]);
-      if (info.status === 409) onGuardado(); // conflicto: el listado se refresca
+      if (info.status === 409) onGuardado();
       if (!info.errores.length) toastError(info.mensaje, 'No se pudo guardar');
     } finally {
       setGuardando(false);
@@ -288,16 +445,21 @@ const DonacionFormModal = ({ isOpen, modo, donacion, campanaIdInicial, onClose, 
     }
   };
 
-  // --------------------------------------------------------------- render
   const titulo =
-    modo === 'editar' ? `Modificar donación ${donacion?.codigo ?? ''}` : modo === 'presencial' ? 'Registrar donación presencial' : 'Registrar donación';
+    modo === 'editar'
+      ? `Modificar donación ${donacion?.codigo ?? ''}`
+      : esPresencial
+        ? 'Registrar donación presencial'
+        : 'Registrar donación web';
 
-  const subtituloContexto = campanaIdInicial && modo === 'propia'
-    ? `Donando a la campaña #${campanaIdInicial}. Puedes cambiarlo abajo si lo deseas.`
-    : undefined;
+  const subtituloContexto =
+    campanaIdInicial && modo === 'propia'
+      ? `Donando a la campaña #${campanaIdInicial}. Puedes cambiarlo abajo si lo deseas.`
+      : undefined;
 
-  const mostrarFormulario = modo !== 'presencial' || donante !== null;
+  const mostrarFormulario = !esPresencial || donante !== null || valores.es_anonima;
   const cls = (campo: keyof DonacionFormValores): string => (errores[campo] ? claseInputError : claseInput);
+  const transporteSinCosto = TRANSPORTES_SIN_COSTO.includes(valores.recojo_tipo_transporte);
 
   return (
     <ModalBase
@@ -310,7 +472,7 @@ const DonacionFormModal = ({ isOpen, modo, donacion, campanaIdInicial, onClose, 
             ? 'El donante, el tipo y la fecha de la donación no se pueden cambiar.'
             : subtituloContexto ?? 'Los campos con * son obligatorios.'
       }
-      ancho="lg"
+      ancho="xl"
       bloqueado={guardando}
       onClose={onClose}
       pie={
@@ -335,7 +497,6 @@ const DonacionFormModal = ({ isOpen, modo, donacion, campanaIdInicial, onClose, 
         ) : undefined
       }
     >
-      {/* ------------ Éxito: comprobante ------------ */}
       {registrada ? (
         <div className="flex flex-col items-center gap-3 py-6 text-center">
           <span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-success-soft text-success">
@@ -349,9 +510,11 @@ const DonacionFormModal = ({ isOpen, modo, donacion, campanaIdInicial, onClose, 
             <strong className="text-text">{registrada.comprobante.numero_comprobante}</strong>
           </p>
           <p className="max-w-sm text-xs text-text-subtle">
-            {modo === 'presencial'
-              ? 'Entrega o imprime el comprobante al donante. También se le notificó por correo.'
-              : 'Te enviamos una notificación por correo. Puedes descargar el comprobante cuando quieras desde tu historial.'}
+            {valores.es_anonima
+              ? 'Registrada como Donación Anónima. Puedes descargar el comprobante PDF ahora.'
+              : esPresencial
+                ? 'Entrega o imprime el comprobante al donante.'
+                : 'Puedes descargar el comprobante cuando quieras desde tu historial.'}
           </p>
         </div>
       ) : cargandoCat ? (
@@ -359,7 +522,6 @@ const DonacionFormModal = ({ isOpen, modo, donacion, campanaIdInicial, onClose, 
           {[0, 1, 2, 3].map((i) => (
             <div key={i} className="h-10 animate-pulse rounded-xl bg-surface-sunken" />
           ))}
-          <span className="sr-only">Cargando formulario…</span>
         </div>
       ) : errorCarga || !catalogos ? (
         <p className="rounded-xl border border-error/30 bg-error-soft px-4 py-3 text-sm font-medium text-error">
@@ -367,15 +529,55 @@ const DonacionFormModal = ({ isOpen, modo, donacion, campanaIdInicial, onClose, 
         </p>
       ) : (
         <>
-          {/* ------------ Presencial: paso 1, buscar donante ------------ */}
-          {modo === 'presencial' && (
-            <section className="mb-6" aria-labelledby="titulo-donante">
-              <h3 id="titulo-donante" className={claseTituloSeccion}>
-                1. Donante
-              </h3>
+          {!edicion && (
+            <div className="mb-5 flex items-center justify-between gap-4 rounded-2xl border border-border bg-surface px-4 py-3">
+              <div>
+                <p className="text-sm font-bold text-text">Donación anónima</p>
+                <p className="text-xs text-text-muted">
+                  Si se activa, el aporte se registrará como <strong>Donante Anónimo</strong> sin vincular nombre ni datos personales.
+                </p>
+              </div>
+              <label className="relative inline-flex cursor-pointer items-center">
+                <input
+                  type="checkbox"
+                  checked={valores.es_anonima}
+                  onChange={(ev) => {
+                    const checked = ev.target.checked;
+                    cambiar('es_anonima', checked);
+                    if (checked) {
+                      setDonante(null);
+                      setMostrarNuevoDonante(false);
+                    }
+                  }}
+                  className="peer sr-only"
+                />
+                <div className="h-6 w-11 rounded-full bg-surface-sunken border border-border peer-checked:bg-primary after:absolute after:left-[3px] after:top-[3px] after:h-4 after:w-4 after:rounded-full after:bg-white after:transition-all peer-checked:after:translate-x-5" />
+              </label>
+            </div>
+          )}
+
+          {esPresencial && !valores.es_anonima && (
+            <section className="mb-6 rounded-2xl border border-border bg-surface p-4" aria-labelledby="titulo-donante">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 id="titulo-donante" className={claseTituloSeccion}>
+                  1. Donante
+                </h3>
+                {!donante && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMostrarNuevoDonante((v) => !v);
+                      setErrorNuevoDonante('');
+                    }}
+                    className="press rounded-xl border border-primary/40 bg-primary-soft px-3 py-1.5 text-xs font-bold text-primary hover:bg-primary hover:text-on-primary transition-colors"
+                  >
+                    {mostrarNuevoDonante ? 'Volver a buscar donante' : '+ Registrar nuevo donante aquí'}
+                  </button>
+                )}
+              </div>
 
               {donante ? (
-                <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-success/30 bg-success-soft px-4 py-3">
+                <div className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-success/30 bg-success-soft px-4 py-3">
                   <div className="min-w-0">
                     <p className="truncate text-sm font-bold text-text">
                       {donante.nombre} {donante.apellido}
@@ -384,10 +586,70 @@ const DonacionFormModal = ({ isOpen, modo, donacion, campanaIdInicial, onClose, 
                       {donante.correo}
                       {donante.telefono ? ` · ${donante.telefono}` : ''}
                     </p>
+                    {donante.direccion && (
+                      <p className="mt-0.5 truncate text-xs text-text-muted">📍 {donante.direccion}</p>
+                    )}
                   </div>
-                  <button type="button" className={btnSecundario} onClick={() => setDonante(null)}>
+                  <button
+                    type="button"
+                    className={btnSecundario}
+                    onClick={() => {
+                      setDonante(null);
+                      setUbicacionCasa(null);
+                    }}
+                  >
                     Cambiar
                   </button>
+                </div>
+              ) : mostrarNuevoDonante ? (
+                <div className="mt-4 space-y-4 rounded-xl border border-border bg-surface-elevated p-4">
+                  <p className="text-xs font-semibold text-text-muted">
+                    Registra al nuevo donante (incluyendo dónde vive / ubicación para recojos) sin salir de esta ventana:
+                  </p>
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <div>
+                      <label className={claseEtiqueta}>Nombre *</label>
+                      <input type="text" value={nuevoNombre} onChange={(e) => setNuevoNombre(e.target.value)} className={claseInput} placeholder="Ej. María" />
+                    </div>
+                    <div>
+                      <label className={claseEtiqueta}>Apellido *</label>
+                      <input type="text" value={nuevoApellido} onChange={(e) => setNuevoApellido(e.target.value)} className={claseInput} placeholder="Ej. Quispe Mamani" />
+                    </div>
+                    <div>
+                      <label className={claseEtiqueta}>Correo electrónico *</label>
+                      <input type="email" value={nuevoCorreo} onChange={(e) => setNuevoCorreo(e.target.value)} className={claseInput} placeholder="correo@ejemplo.com" />
+                    </div>
+                    <div>
+                      <label className={claseEtiqueta}>Teléfono (opcional)</label>
+                      <input type="text" value={nuevoTelefono} onChange={(e) => setNuevoTelefono(e.target.value)} className={claseInput} placeholder="7xxxxxxx" />
+                    </div>
+                    <div className="sm:col-span-2">
+                      <label className={claseEtiqueta}>Dirección / Dónde vive (opcional)</label>
+                      <input type="text" value={nuevaDireccion} onChange={(e) => setNuevaDireccion(e.target.value)} className={claseInput} placeholder="Zona, calle, número y referencia" />
+                    </div>
+                  </div>
+                  <MapaSelectorUbicacion
+                    lat={nuevaLat}
+                    lng={nuevaLng}
+                    onSelect={(lat, lng) => {
+                      setNuevaLat(lat);
+                      setNuevaLng(lng);
+                    }}
+                    altura="200px"
+                  />
+                  {errorNuevoDonante && (
+                    <p role="alert" className="rounded-lg border border-error/30 bg-error-soft px-3 py-2 text-xs font-medium text-error">
+                      {errorNuevoDonante}
+                    </p>
+                  )}
+                  <div className="flex justify-end gap-2">
+                    <button type="button" className={btnSecundario} onClick={() => setMostrarNuevoDonante(false)}>
+                      Cancelar
+                    </button>
+                    <button type="button" className={btnPrimario} onClick={() => void registrarNuevoDonante()} disabled={creandoDonante}>
+                      {creandoDonante ? 'Registrando…' : 'Guardar y seleccionar donante'}
+                    </button>
+                  </div>
                 </div>
               ) : (
                 <div className="mt-3 space-y-3">
@@ -413,17 +675,24 @@ const DonacionFormModal = ({ isOpen, modo, donacion, campanaIdInicial, onClose, 
                   {errorBusqueda && <p className="text-xs font-medium text-error">{errorBusqueda}</p>}
 
                   {resultados && resultados.length === 0 && (
-                    <p className="rounded-xl border border-border bg-surface px-4 py-3 text-sm text-text-muted">
-                      No se encontró ningún donante. Solicita su alta a un administrador desde Gestión de usuarios y vuelve a buscar.
-                    </p>
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-surface-elevated px-4 py-3 text-sm text-text-muted">
+                      <span>No se encontró ningún usuario con ese dato.</span>
+                      <button
+                        type="button"
+                        onClick={() => setMostrarNuevoDonante(true)}
+                        className="text-xs font-bold text-primary underline"
+                      >
+                        Registrar nuevo donante ahora
+                      </button>
+                    </div>
                   )}
 
                   {resultados && resultados.length > 0 && (
-                    <ul className="divide-y divide-border overflow-hidden rounded-2xl border border-border">
+                    <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-surface-elevated">
                       {resultados.map((r) => {
                         const inactivo = r.estado !== 'Activo';
                         return (
-                          <li key={r.id_usuario} className="flex flex-wrap items-center justify-between gap-3 bg-surface px-4 py-3">
+                          <li key={r.id_usuario} className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5">
                             <div className="min-w-0">
                               <p className="truncate text-sm font-semibold text-text">
                                 {r.nombre} {r.apellido}
@@ -431,14 +700,18 @@ const DonacionFormModal = ({ isOpen, modo, donacion, campanaIdInicial, onClose, 
                               <p className="truncate text-xs text-text-muted">
                                 {r.correo}
                                 {r.telefono ? ` · ${r.telefono}` : ''}
+                                {r.direccion ? ` · 📍 ${r.direccion}` : ''}
                               </p>
-                              {inactivo && (
-                                <p className="mt-1 text-xs font-semibold text-warning">Cuenta inactiva: no se puede registrar a su nombre.</p>
-                              )}
                             </div>
-                            <button type="button" className={btnSecundario} disabled={inactivo} onClick={() => setDonante(r)}>
-                              Es esta persona
-                            </button>
+                            {inactivo ? (
+                              <span className="rounded-full bg-error-soft px-2.5 py-1 text-[10px] font-bold uppercase text-error">
+                                Inactivo
+                              </span>
+                            ) : (
+                              <button type="button" className={btnSecundario} onClick={() => seleccionarDonante(r)}>
+                                Seleccionar
+                              </button>
+                            )}
                           </li>
                         );
                       })}
@@ -449,57 +722,45 @@ const DonacionFormModal = ({ isOpen, modo, donacion, campanaIdInicial, onClose, 
             </section>
           )}
 
-          {/* ------------ Formulario ------------ */}
           {mostrarFormulario && (
-            <form id="form-donacion" onSubmit={(ev) => void enviar(ev)} noValidate className="space-y-6">
-              {modo === 'presencial' && <h3 className={claseTituloSeccion}>2. Datos de la donación</h3>}
-
+            <form id="form-donacion" onSubmit={enviar} noValidate className="space-y-6">
               {erroresServidor.length > 0 && (
-                <div role="alert" className="rounded-xl border border-error/30 bg-error-soft px-4 py-3 text-sm text-error">
-                  <p className="font-bold">Revisa lo siguiente:</p>
+                <div role="alert" className="rounded-2xl border border-error/30 bg-error-soft px-4 py-3 text-sm text-error">
+                  <p className="font-bold">Revisa los siguientes datos:</p>
                   <ul className="mt-1 list-disc space-y-0.5 pl-5">
-                    {erroresServidor.map((m) => (
-                      <li key={m}>{m}</li>
+                    {erroresServidor.map((msg, i) => (
+                      <li key={i}>{msg}</li>
                     ))}
                   </ul>
                 </div>
               )}
 
-              <div className="space-y-2">
-                  <label htmlFor="f-fotos" className={claseEtiqueta}>Fotografías de la donación (opcional)</label>
-                  <input id="f-fotos" type="file" accept="image/jpeg,image/png,image/webp" multiple
-                    onChange={ev => setFotos(Array.from(ev.target.files ?? []).slice(0,5))}
-                    className="block w-full rounded-xl border border-border bg-surface px-3 py-2 text-sm text-text" />
-                  <p className="text-xs text-text-muted">Hasta 5 imágenes JPG, PNG o WEBP; máximo 5 MB cada una.</p>
-                  {fotos.length > 0 && <p className="text-xs font-semibold text-primary">{fotos.length} fotografía(s) seleccionada(s): {fotos.map(f => f.name).join(', ')}</p>}
-                </div>
-
-              {/* Tipo */}
               <fieldset disabled={edicion}>
-                <legend className={claseEtiqueta}>Tipo de donación *</legend>
-                <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                <legend className={claseEtiqueta}>
+                  {esPresencial ? '2. Tipo de donación *' : '1. Tipo de donación *'}
+                </legend>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                   {TIPOS.map((t) => {
                     const activo = valores.tipo_donacion === t;
                     return (
-                      <label
+                      <button
                         key={t}
-                        className={`press flex cursor-pointer items-center gap-3 rounded-xl border px-4 py-3 text-sm font-semibold transition-colors ${
-                          activo ? 'border-primary bg-primary-soft text-text' : 'border-border bg-surface text-text-muted hover:border-border-strong'
-                        } ${edicion ? 'cursor-not-allowed opacity-70' : ''}`}
+                        type="button"
+                        disabled={edicion}
+                        onClick={() => cambiar('tipo_donacion', t)}
+                        className={`press flex items-center gap-3 rounded-2xl border px-4 py-3 text-left transition-all ${
+                          activo
+                            ? 'border-primary bg-primary-soft text-primary shadow-soft'
+                            : 'border-border bg-surface text-text hover:border-accent/60'
+                        }`}
                       >
-                        <input
-                          type="radio"
-                          name="tipo_donacion"
-                          value={t}
-                          checked={activo}
-                          onChange={() => cambiar('tipo_donacion', t)}
-                          className="sr-only"
-                        />
-                        <svg className={`h-5 w-5 shrink-0 ${activo ? 'text-primary' : 'text-text-subtle'}`} fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d={iconoTipo[t]} />
-                        </svg>
-                        {ETIQUETA_TIPO[t]}
-                      </label>
+                        <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${activo ? 'bg-primary text-on-primary' : 'bg-surface-elevated text-text-muted'}`}>
+                          <svg className="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d={iconoTipo[t]} />
+                          </svg>
+                        </span>
+                        <span className="font-display text-sm font-bold">{ETIQUETA_TIPO[t]}</span>
+                      </button>
                     );
                   })}
                 </div>
@@ -508,11 +769,15 @@ const DonacionFormModal = ({ isOpen, modo, donacion, campanaIdInicial, onClose, 
 
               {valores.tipo_donacion && (
                 <>
-                  {/* Campos por tipo */}
-                  <div className="grid grid-cols-1 gap-x-4 gap-y-1 sm:grid-cols-2">
-                    {valores.tipo_donacion !== 'ECONOMICO' && (
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    {(valores.tipo_donacion === 'ALIMENTO' || valores.tipo_donacion === 'MATERIAL') && (
                       <>
-                        <Campo errores={errores} intento={intento} campo="categoria_id" etiqueta={valores.tipo_donacion === 'ALIMENTO' ? 'Tipo de alimento' : 'Tipo de material'}>
+                        <Campo
+                          errores={errores}
+                          intento={intento}
+                          campo="categoria_id"
+                          etiqueta={valores.tipo_donacion === 'ALIMENTO' ? 'Tipo de alimento' : 'Tipo de material'}
+                        >
                           <select
                             id="f-categoria_id"
                             value={valores.categoria_id}
@@ -528,15 +793,28 @@ const DonacionFormModal = ({ isOpen, modo, donacion, campanaIdInicial, onClose, 
                           </select>
                         </Campo>
 
-                        <Campo errores={errores} intento={intento} campo="nombre_item" etiqueta={valores.tipo_donacion === 'ALIMENTO' ? 'Producto (opcional)' : 'Artículo (opcional)'} requerido={false}>
+                        <Campo errores={errores} intento={intento} campo="nombre_item" etiqueta="Nombre del artículo (opcional)" requerido={false}>
                           <input
                             id="f-nombre_item"
                             type="text"
                             maxLength={120}
                             value={valores.nombre_item}
                             onChange={(ev) => cambiar('nombre_item', ev.target.value)}
-                            placeholder={valores.tipo_donacion === 'ALIMENTO' ? 'Ej. Arroz, fideo, leche' : 'Ej. Chompas, cuadernos'}
+                            placeholder={valores.tipo_donacion === 'ALIMENTO' ? 'Ej. Arroz grano de oro' : 'Ej. Frazadas polares'}
                             className={cls('nombre_item')}
+                          />
+                        </Campo>
+
+                        <Campo errores={errores} intento={intento} campo="cantidad" etiqueta="Cantidad">
+                          <input
+                            id="f-cantidad"
+                            type="number"
+                            inputMode="decimal"
+                            min={unidadElegida?.permite_decimales ? 0.01 : 1}
+                            step={unidadElegida?.permite_decimales ? 0.01 : 1}
+                            value={valores.cantidad}
+                            onChange={(ev) => cambiar('cantidad', ev.target.value)}
+                            className={cls('cantidad')}
                           />
                         </Campo>
 
@@ -555,19 +833,6 @@ const DonacionFormModal = ({ isOpen, modo, donacion, campanaIdInicial, onClose, 
                             ))}
                           </select>
                         </Campo>
-
-                        <Campo errores={errores} intento={intento} campo="cantidad" etiqueta="Cantidad">
-                          <input
-                            id="f-cantidad"
-                            type="number"
-                            inputMode="decimal"
-                            min={unidadElegida?.permite_decimales ? 0.01 : 1}
-                            step={unidadElegida?.permite_decimales ? 0.01 : 1}
-                            value={valores.cantidad}
-                            onChange={(ev) => cambiar('cantidad', ev.target.value)}
-                            className={cls('cantidad')}
-                          />
-                        </Campo>
                       </>
                     )}
 
@@ -576,7 +841,7 @@ const DonacionFormModal = ({ isOpen, modo, donacion, campanaIdInicial, onClose, 
                         <input
                           id="f-fecha_vencimiento"
                           type="date"
-                          min={edicion && donacion?.fecha_vencimiento && donacion.fecha_vencimiento <= mananaBolivia() ? donacion.fecha_vencimiento : mananaBolivia()}
+                          min={edicion ? undefined : mananaBolivia()}
                           value={valores.fecha_vencimiento}
                           onChange={(ev) => cambiar('fecha_vencimiento', ev.target.value)}
                           className={cls('fecha_vencimiento')}
@@ -645,14 +910,14 @@ const DonacionFormModal = ({ isOpen, modo, donacion, campanaIdInicial, onClose, 
                             ))}
                           </select>
                         </Campo>
-                        <Campo errores={errores} intento={intento} campo="referencia_pago" etiqueta="Referencia del pago (opcional)" requerido={false}>
+                        <Campo errores={errores} intento={intento} campo="referencia_pago" etiqueta="N.º de operación / referencia (opcional)" requerido={false}>
                           <input
                             id="f-referencia_pago"
                             type="text"
                             maxLength={80}
                             value={valores.referencia_pago}
                             onChange={(ev) => cambiar('referencia_pago', ev.target.value)}
-                            placeholder="N.º de transferencia o depósito"
+                            placeholder="Ej. N.º de operación del QR, transferencia o depósito"
                             className={cls('referencia_pago')}
                           />
                         </Campo>
@@ -660,11 +925,10 @@ const DonacionFormModal = ({ isOpen, modo, donacion, campanaIdInicial, onClose, 
                     )}
                   </div>
 
-                  {/* Comunes */}
                   <Campo errores={errores} intento={intento} campo="descripcion" etiqueta="Descripción (opcional)" requerido={false}>
                     <textarea
                       id="f-descripcion"
-                      rows={3}
+                      rows={2}
                       maxLength={1000}
                       value={valores.descripcion}
                       onChange={(ev) => cambiar('descripcion', ev.target.value)}
@@ -673,23 +937,13 @@ const DonacionFormModal = ({ isOpen, modo, donacion, campanaIdInicial, onClose, 
                     />
                   </Campo>
 
-                  {/* Destino: Campaña o Inventario */}
                   <div>
                     <label htmlFor="f-campana_id" className={claseEtiqueta}>
                       Destino de la donación
                     </label>
-                    {/* Sprint 3: banner cuando viene de una campaña específica */}
-                    {campanaIdInicial && !edicion && (
-                      <div className="mb-2 flex items-center gap-2 rounded-xl border border-success/40 bg-success-soft px-3 py-2 text-xs font-semibold text-success">
-                        <svg className="h-4 w-4 shrink-0 text-success" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" />
-                        </svg>
-                        Tu donación está pre-asignada a la campaña seleccionada. Puedes cambiar el destino si lo deseas.
-                      </div>
-                    )}
                     {campanas.length === 0 ? (
                       <p className="rounded-xl border border-border bg-surface px-3 py-2.5 text-sm text-text-muted">
-                        No hay campañas activas disponibles. La donación ingresará directamente al inventario general.
+                        No hay campañas activas. La donación ingresará directamente al inventario general.
                       </p>
                     ) : (
                       <select
@@ -706,16 +960,379 @@ const DonacionFormModal = ({ isOpen, modo, donacion, campanaIdInicial, onClose, 
                         ))}
                       </select>
                     )}
-                    {valores.campana_id ? (
-                      <p className="mt-1.5 text-xs font-semibold text-success dark:text-success flex items-center gap-1.5">
-                        <span>🎯</span> Esta donación se asignará directamente a la campaña seleccionada.
-                      </p>
-                    ) : (
-                      <p className="mt-1.5 text-xs text-text-muted flex items-center gap-1.5">
-                        <span>📦</span> Esta donación ingresará al inventario general para ser canalizada según las necesidades de la comunidad.
-                      </p>
-                    )}
                   </div>
+
+                  <section className="rounded-2xl border border-border bg-surface p-4 space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className={claseTituloSeccion}>Fotografías de evidencia (opcional, hasta 5)</p>
+                        <p className="text-xs text-text-muted">Adjunta fotos de los productos o comprobantes (JPG, PNG o WEBP, máx. 5 MB).</p>
+                      </div>
+                      <label className="press cursor-pointer rounded-xl border border-border bg-surface-elevated px-3.5 py-2 text-xs font-bold text-text hover:border-primary hover:text-primary">
+                        📷 Seleccionar fotos
+                        <input
+                          type="file"
+                          accept="image/jpeg,image/png,image/webp"
+                          multiple
+                          className="hidden"
+                          onChange={(e) => alElegirFotos(e.target.files)}
+                        />
+                      </label>
+                    </div>
+                    {fotos.length > 0 && (
+                      <div className="flex flex-wrap gap-2">
+                        {fotos.map((f, idx) => (
+                          <div key={`${f.name}-${idx}`} className="flex items-center gap-2 rounded-xl border border-border bg-surface-elevated px-3 py-1.5 text-xs">
+                            <span className="max-w-[160px] truncate font-medium text-text">{f.name}</span>
+                            <button
+                              type="button"
+                              onClick={() => quitarFoto(idx)}
+                              className="font-bold text-error hover:underline"
+                              aria-label="Quitar foto"
+                            >
+                              ×
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </section>
+
+                  {esPresencial && !edicion && (
+                    <section className="rounded-2xl border border-border bg-surface p-4 space-y-4">
+                      <div className="flex items-center justify-between gap-3">
+                        <div>
+                          <p className={claseTituloSeccion}>
+                            {valores.tipo_donacion === 'ECONOMICO' ? 'Confirmar recepción inmediata del dinero' : 'Ingresar directamente al almacén (Inventario)'}
+                          </p>
+                          <p className="text-xs text-text-muted">
+                            {valores.tipo_donacion === 'ECONOMICO'
+                              ? 'Registra el dinero como recibido y disponible en caja de inmediato.'
+                              : 'Al guardar, los bienes pasan automáticamente al almacén con su estante asignado.'}
+                          </p>
+                        </div>
+                        <input
+                          type="checkbox"
+                          checked={valores.ingresar_almacen}
+                          onChange={(e) => cambiar('ingresar_almacen', e.target.checked)}
+                          className="h-5 w-5 accent-primary"
+                        />
+                      </div>
+
+                      {valores.ingresar_almacen && valores.tipo_donacion !== 'ECONOMICO' && (
+                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                          <div>
+                            <label htmlFor="f-id_estante" className={claseEtiqueta}>Estante en almacén</label>
+                            <select
+                              id="f-id_estante"
+                              value={valores.id_estante}
+                              onChange={(e) => cambiar('id_estante', e.target.value)}
+                              className={claseInput}
+                            >
+                              <option value="">Almacén general (sin estante específico)</option>
+                              {estantesFiltrados.map((est) => (
+                                <option key={est.id_estante} value={est.id_estante}>
+                                  {est.codigo} · {est.pasillo} · {est.nivel} — {est.nombre}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div>
+                            <label htmlFor="f-posicion_detalle" className={claseEtiqueta}>Posición / Caja / Referencia (opcional)</label>
+                            <input
+                              id="f-posicion_detalle"
+                              type="text"
+                              maxLength={80}
+                              value={valores.posicion_detalle}
+                              onChange={(e) => cambiar('posicion_detalle', e.target.value)}
+                              placeholder="Ej. Caja #4, lado derecho"
+                              className={claseInput}
+                            />
+                          </div>
+                        </div>
+                      )}
+                    </section>
+                  )}
+
+                  {!edicion && (
+                    <section className="rounded-2xl border border-primary/25 bg-surface p-4 space-y-4">
+                      <div className="flex items-center justify-between gap-3">
+                        <div>
+                          <p className={claseTituloSeccion}>
+                            {esPresencial
+                              ? 'Recojo a domicilio por voluntario (Mapa y Transporte Bolivia)'
+                              : 'Solicitar recojo por voluntario (Mapa)'}
+                          </p>
+                          <p className="text-xs text-text-muted">
+                            {esPresencial
+                              ? 'Actívalo si un voluntario recogerá la donación. Puedes usar la casa del donante o cualquier otra dirección.'
+                              : 'Actívalo si necesitas que un voluntario pase a recoger tu donación en tu casa o en otra dirección.'}
+                          </p>
+                        </div>
+                        <input
+                          type="checkbox"
+                          checked={valores.requiere_recojo}
+                          onChange={(e) => cambiar('requiere_recojo', e.target.checked)}
+                          className="h-5 w-5 accent-primary"
+                        />
+                      </div>
+
+                      {valores.requiere_recojo && (
+                        <div className="space-y-4 border-t border-border pt-4">
+                          {/* Selector: Casa registrada vs Otra dirección */}
+                          <div className="rounded-xl border border-border bg-surface-elevated p-3 space-y-2">
+                            <p className={claseEtiqueta}>¿Dónde se recogerá la donación?</p>
+                            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                              <button
+                                type="button"
+                                onClick={() => cambiarOrigenDireccion('CASA')}
+                                disabled={!ubicacionCasa || (!ubicacionCasa.direccion && ubicacionCasa.lat === null)}
+                                className={`flex items-start gap-2 rounded-xl border p-3 text-left text-xs transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
+                                  origenDireccion === 'CASA'
+                                    ? 'border-primary bg-primary-soft text-text'
+                                    : 'border-border bg-surface text-text-muted hover:text-text'
+                                }`}
+                              >
+                                <span className="text-base">🏠</span>
+                                <span>
+                                  <strong className="block text-text">Dirección registrada (Casa)</strong>
+                                  <span className="line-clamp-1 text-[11px] text-text-muted">
+                                    {ubicacionCasa?.direccion || (ubicacionCasa?.lat !== null && ubicacionCasa?.lat !== undefined ? 'Ubicación guardada en mapa' : 'Sin dirección guardada en perfil')}
+                                  </span>
+                                </span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => cambiarOrigenDireccion('OTRA')}
+                                className={`flex items-start gap-2 rounded-xl border p-3 text-left text-xs transition-colors ${
+                                  origenDireccion === 'OTRA'
+                                    ? 'border-primary bg-primary-soft text-text'
+                                    : 'border-border bg-surface text-text-muted hover:text-text'
+                                }`}
+                              >
+                                <span className="text-base">📍</span>
+                                <span>
+                                  <strong className="block text-text">Otra dirección de recojo</strong>
+                                  <span className="text-[11px] text-text-muted">
+                                    Trabajo, domicilio de familiar o punto distinto
+                                  </span>
+                                </span>
+                              </button>
+                            </div>
+                          </div>
+
+                          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                            {esPresencial && (
+                              <>
+                                <div>
+                                  <label htmlFor="f-recojo_voluntario_id" className={claseEtiqueta}>Voluntario que recoge</label>
+                                  <select
+                                    id="f-recojo_voluntario_id"
+                                    value={valores.recojo_voluntario_id}
+                                    onChange={(e) => cambiar('recojo_voluntario_id', e.target.value)}
+                                    className={claseInput}
+                                  >
+                                    <option value="">Asignar luego / Voluntario actual</option>
+                                    {voluntarios.map((v) => (
+                                      <option key={v.id_usuario} value={v.id_usuario}>
+                                        {v.nombre} {v.apellido} {v.telefono ? `(${v.telefono})` : ''}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </div>
+
+                                <div>
+                                  <label htmlFor="f-recojo_estado" className={claseEtiqueta}>Estado del recojo</label>
+                                  <select
+                                    id="f-recojo_estado"
+                                    value={valores.recojo_estado}
+                                    onChange={(e) => cambiar('recojo_estado', e.target.value as EstadoRecojo)}
+                                    className={claseInput}
+                                  >
+                                    {(['PENDIENTE', 'EN_CAMINO', 'RECOGIDA', 'ENTREGADA_ALMACEN'] as EstadoRecojo[]).map((est) => (
+                                      <option key={est} value={est}>{ETIQUETA_ESTADO_RECOJO[est]}</option>
+                                    ))}
+                                  </select>
+                                </div>
+                              </>
+                            )}
+
+                            <div className="sm:col-span-2">
+                              <Campo
+                                errores={errores}
+                                intento={intento}
+                                campo="recojo_direccion"
+                                etiqueta={origenDireccion === 'CASA' ? 'Dirección de recojo (Casa)' : 'Otra dirección exacta de recojo'}
+                              >
+                                <input
+                                  id="f-recojo_direccion"
+                                  type="text"
+                                  maxLength={255}
+                                  value={valores.recojo_direccion}
+                                  onChange={(e) => cambiar('recojo_direccion', e.target.value)}
+                                  placeholder="Ej. Zona Miraflores, Av. Saavedra #1450, puerta verde"
+                                  className={cls('recojo_direccion')}
+                                />
+                              </Campo>
+                            </div>
+
+                            <div className="sm:col-span-2">
+                              <MapaSelectorUbicacion
+                                lat={valores.recojo_latitud}
+                                lng={valores.recojo_longitud}
+                                onSelect={(lat, lng) => {
+                                  setValores((prev) => ({ ...prev, recojo_latitud: lat, recojo_longitud: lng }));
+                                }}
+                                altura="220px"
+                              />
+                            </div>
+
+                            <Campo errores={errores} intento={intento} campo="recojo_descripcion_carga" etiqueta="¿Qué es la donación? (para elegir transporte)">
+                              <input
+                                id="f-recojo_descripcion_carga"
+                                type="text"
+                                maxLength={255}
+                                value={valores.recojo_descripcion_carga}
+                                onChange={(e) => cambiar('recojo_descripcion_carga', e.target.value)}
+                                placeholder="Ej. 3 bolsas grandes de ropa y 2 cajas de alimentos"
+                                className={cls('recojo_descripcion_carga')}
+                              />
+                            </Campo>
+
+                            <div>
+                              <label htmlFor="f-recojo_tamano_carga" className={claseEtiqueta}>Tamaño / Peso de la carga *</label>
+                              <select
+                                id="f-recojo_tamano_carga"
+                                value={valores.recojo_tamano_carga}
+                                onChange={(e) => cambiar('recojo_tamano_carga', e.target.value as TamanoCarga)}
+                                className={claseInput}
+                              >
+                                {(['PEQUENO', 'MEDIANO', 'GRANDE_PESADO'] as TamanoCarga[]).map((tm) => (
+                                  <option key={tm} value={tm}>{ETIQUETA_TAMANO_CARGA[tm]}</option>
+                                ))}
+                              </select>
+                            </div>
+                          </div>
+
+                          {valores.recojo_tamano_carga === 'GRANDE_PESADO' && (
+                            <p className="rounded-xl border border-warning/40 bg-warning-soft px-3 py-2 text-xs font-semibold text-warning">
+                              ⚠️ Carga grande o pesada: la asociación coordinará vehículo o camión para el recojo.
+                            </p>
+                          )}
+
+                          {!esPresencial && (
+                            <p className="rounded-xl border border-border bg-surface-elevated px-3 py-2 text-xs text-text-muted">
+                              ℹ️ Un administrador o voluntario verá este punto en el <strong>Mapa de recojos</strong> y asignará al voluntario y medio de transporte adecuado.
+                            </p>
+                          )}
+
+                          {esPresencial && (
+                            <>
+                              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                                <div className="sm:col-span-2">
+                                  <label htmlFor="f-recojo_tipo_transporte" className={claseEtiqueta}>Medio de transporte (Tarifas Bolivia)</label>
+                                  <select
+                                    id="f-recojo_tipo_transporte"
+                                    value={valores.recojo_tipo_transporte}
+                                    onChange={(e) => cambiarTransporte(e.target.value as TipoTransporteRecojo)}
+                                    className={claseInput}
+                                  >
+                                    {catalogos.tarifas_transporte.map((t) => (
+                                      <option key={t.tipo} value={t.tipo}>
+                                        {t.etiqueta} {t.sin_costo ? '— 0 Bs (sin pasaje)' : `— Ref. ${t.tarifa_sugerida_bob.toFixed(2)} Bs`}
+                                      </option>
+                                    ))}
+                                  </select>
+                                  <p className="mt-1 text-[11px] text-text-muted">
+                                    {catalogos.tarifas_transporte.find((t) => t.tipo === valores.recojo_tipo_transporte)?.nota}
+                                  </p>
+                                </div>
+
+                                <div>
+                                  <label htmlFor="f-recojo_costo_bob" className={claseEtiqueta}>Gasto total transporte (Bs)</label>
+                                  <div className="flex gap-1.5">
+                                    <input
+                                      id="f-recojo_costo_bob"
+                                      type="number"
+                                      min={0}
+                                      step={0.5}
+                                      disabled={transporteSinCosto}
+                                      value={valores.recojo_costo_bob}
+                                      onChange={(e) => cambiar('recojo_costo_bob', e.target.value)}
+                                      className={cls('recojo_costo_bob')}
+                                    />
+                                    {!transporteSinCosto && (
+                                      <button
+                                        type="button"
+                                        title="Multiplicar por 2 (ida y vuelta)"
+                                        onClick={() => {
+                                          const baseTarifa = catalogos.tarifas_transporte.find((t) => t.tipo === valores.recojo_tipo_transporte)?.tarifa_sugerida_bob ?? 0;
+                                          const actual = Number(valores.recojo_costo_bob) || baseTarifa;
+                                          cambiar('recojo_costo_bob', (actual * 2).toFixed(2));
+                                        }}
+                                        className="shrink-0 rounded-xl border border-border bg-surface-elevated px-2.5 text-xs font-bold text-primary hover:bg-primary-soft"
+                                      >
+                                        ×2
+                                      </button>
+                                    )}
+                                  </div>
+                                  <FieldError error={errores.recojo_costo_bob} touched={intento} />
+                                </div>
+                              </div>
+
+                              {!transporteSinCosto && Number(valores.recojo_costo_bob) > 0 && (
+                                <div className="rounded-xl border border-border bg-surface-elevated p-3 space-y-2">
+                                  <p className={claseEtiqueta}>¿Quién cubrió el gasto de transporte? *</p>
+                                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                                    <label className={`flex cursor-pointer items-start gap-2.5 rounded-xl border p-3 text-xs ${valores.recojo_financiado_por === 'DONANTE' ? 'border-primary bg-primary-soft' : 'border-border bg-surface'}`}>
+                                      <input
+                                        type="radio"
+                                        name="financiado_por"
+                                        checked={valores.recojo_financiado_por === 'DONANTE'}
+                                        onChange={() => cambiar('recojo_financiado_por', 'DONANTE' as FinanciadoPor)}
+                                        className="mt-0.5 accent-primary"
+                                      />
+                                      <span>
+                                        <strong className="block text-text">El donante entregó el dinero al voluntario</strong>
+                                        <span className="text-text-muted">Queda registrado sin descontar de la caja de la asociación.</span>
+                                      </span>
+                                    </label>
+                                    <label className={`flex cursor-pointer items-start gap-2.5 rounded-xl border p-3 text-xs ${valores.recojo_financiado_por === 'ASOCIACION' ? 'border-primary bg-primary-soft' : 'border-border bg-surface'}`}>
+                                      <input
+                                        type="radio"
+                                        name="financiado_por"
+                                        checked={valores.recojo_financiado_por === 'ASOCIACION'}
+                                        onChange={() => cambiar('recojo_financiado_por', 'ASOCIACION' as FinanciadoPor)}
+                                        className="mt-0.5 accent-primary"
+                                      />
+                                      <span>
+                                        <strong className="block text-text">Lo cubre la asociación (descontar de donaciones en dinero)</strong>
+                                        <span className="text-text-muted">Se descuenta del fondo en BOB con descripción "Pasaje para recojo...".</span>
+                                      </span>
+                                    </label>
+                                  </div>
+                                  <FieldError error={errores.recojo_financiado_por} touched={intento} />
+                                </div>
+                              )}
+                            </>
+                          )}
+
+                          <div>
+                            <label htmlFor="f-recojo_observaciones" className={claseEtiqueta}>Observaciones / horario de recojo (opcional)</label>
+                            <input
+                              id="f-recojo_observaciones"
+                              type="text"
+                              maxLength={1000}
+                              value={valores.recojo_observaciones}
+                              onChange={(e) => cambiar('recojo_observaciones', e.target.value)}
+                              placeholder="Ej. Disponible de 14:00 a 18:00, tocar timbre azul..."
+                              className={claseInput}
+                            />
+                          </div>
+                        </div>
+                      )}
+                    </section>
+                  )}
                 </>
               )}
             </form>

@@ -155,7 +155,7 @@ export const usuarioApi = {
    */
   revisarSolicitudBeneficiario: async (
     id: number | string,
-    payload: { estado: 'Verificado' | 'Rechazado'; motivo_rechazo?: string }
+    payload: { estado: 'Verificado' | 'Rechazado' | 'Corregir'; motivo_rechazo?: string }
   ): Promise<{ id_usuario: number; estado: string }> => {
     const res = await api.patch<{ id_usuario: number; estado: string }>(
       `/usuarios/solicitudes/beneficiarios/${id}`,
@@ -184,11 +184,27 @@ export const usuarioApi = {
     direccion: string;
     necesidad: string;
     descripcion?: string;
-  }): Promise<{ id_usuario: number; mensaje: string }> => {
+  }, documentos: File[] = []): Promise<{ id_usuario: number; mensaje: string }> => {
+    const form = new FormData();
+    Object.entries(payload).forEach(([clave, valor]) => {
+      if (valor !== undefined) form.append(clave, String(valor));
+    });
+    documentos.forEach((archivo) => form.append('documentos', archivo));
     const res = await api.post<{ id_usuario: number; mensaje: string }>(
       '/usuarios/postular/beneficiario',
-      payload
+      form,
+      { headers: { 'Content-Type': 'multipart/form-data' } }
     );
+    return res.data;
+  },
+
+  /**
+   * Descarga un documento administrativo de una solicitud de beneficiario.
+   */
+  descargarDocumentoBeneficiario: async (id: number): Promise<Blob> => {
+    const res = await api.get(`/usuarios/solicitudes/beneficiarios/documentos/${id}`, {
+      responseType: 'blob',
+    });
     return res.data;
   },
 };

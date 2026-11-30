@@ -60,7 +60,27 @@ export function fecha(v: unknown, campo: string, futura = false): string {
     );
   return s;
 }
-export function validarFicha(b: Record<string, unknown>): FichaBeneficiario {
+export function coordenadas(b: Record<string, unknown>) {
+  if (b.latitud == null && b.longitud == null)
+    return {
+      latitud: b.latitud === null ? null : undefined,
+      longitud: b.longitud === null ? null : undefined,
+    };
+  if (
+    typeof b.latitud !== 'number' ||
+    typeof b.longitud !== 'number' ||
+    !Number.isFinite(b.latitud) ||
+    !Number.isFinite(b.longitud) ||
+    Math.abs(b.latitud) > 90 ||
+    Math.abs(b.longitud) > 180
+  )
+    throw new AppError('Marca una ubicación válida en el mapa.', 400);
+  return { latitud: b.latitud, longitud: b.longitud };
+}
+export function validarFicha(
+  b: Record<string, unknown>,
+  esNueva = false,
+): FichaBeneficiario {
   const correo = texto(b.correo, 'Correo', 5, 150).toLowerCase();
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(correo))
     throw new AppError('Correo electrónico inválido.', 400);
@@ -75,6 +95,40 @@ export function validarFicha(b: Record<string, unknown>): FichaBeneficiario {
   const documento = texto(b.documento, 'Documento', 5, 30).toUpperCase();
   if (!/^[A-Z0-9][A-Z0-9.\-/ ]{4,29}$/.test(documento))
     throw new AppError('Formato de documento inválido.', 400);
+  const tipoDocComp = b.tipo_documento_complementario
+    ? opcion(
+        b.tipo_documento_complementario,
+        ['Factura', 'Carnet', 'Otro'],
+        'Tipo de documento complementario',
+      )
+    : null;
+  const docComp = b.documento_complementario
+    ? texto(b.documento_complementario, 'Documento complementario', 1, 100)
+    : null;
+  if ((tipoDocComp && !docComp) || (!tipoDocComp && docComp))
+    throw new AppError(
+      'Si indica un tipo de documento complementario, también debe indicar el número, y viceversa.',
+      400,
+    );
+
+  let fotoPerfil: string | null = null;
+  if (b.foto_perfil !== undefined && b.foto_perfil !== null) {
+    fotoPerfil = texto(b.foto_perfil, 'Foto de perfil', 1, 2000000);
+    if (!fotoPerfil.startsWith('data:image/'))
+      throw new AppError('La foto de perfil debe ser una imagen válida.', 400);
+    const mime = fotoPerfil.split(';')[0].split(':')[1];
+    if (!['image/jpeg', 'image/png'].includes(mime))
+      throw new AppError('La foto de perfil debe ser JPG o PNG.', 400);
+    const base64 = fotoPerfil.split(',')[1];
+    if (base64 && (base64.length * 3) / 4 > 5 * 1024 * 1024)
+      throw new AppError('La foto de perfil no puede exceder 5 MB.', 400);
+  }
+  if (esNueva && !fotoPerfil)
+    throw new AppError(
+      'La foto de perfil es obligatoria al registrar un beneficiario nuevo.',
+      400,
+    );
+
   return {
     nombre: texto(b.nombre, 'Nombres', 2, 100),
     apellido: texto(b.apellido, 'Apellidos / razón social', 2, 100),
@@ -91,6 +145,7 @@ export function validarFicha(b: Record<string, unknown>): FichaBeneficiario {
       ['Persona', 'Familia', 'Institucion'],
       'Tipo de beneficiario',
     ),
+    ...coordenadas(b),
     direccion: texto(b.direccion, 'Dirección', 5, 255),
     necesidad: texto(b.necesidad, 'Necesidad', 3, 150),
     descripcion: b.descripcion
@@ -101,6 +156,9 @@ export function validarFicha(b: Record<string, unknown>): FichaBeneficiario {
       ['Pendiente', 'Verificado', 'Rechazado'],
       'Estado del beneficiario',
     ),
+    tipo_documento_complementario: tipoDocComp,
+    documento_complementario: docComp,
+    foto_perfil: fotoPerfil,
   };
 }
 export function validarSolicitud(

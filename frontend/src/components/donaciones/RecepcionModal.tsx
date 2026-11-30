@@ -4,6 +4,7 @@ import donacionApi, { leerError } from '../../api/donacion.api';
 import { useToast } from '../../context/ToastContext';
 import { btnPrimario, btnSecundario } from './estilos';
 import { formatoCantidad } from '../../utils/donacionFormat';
+import type { EstanteAlmacen } from '../../types/donacion.types';
 
 interface Props {
   isOpen: boolean;
@@ -23,6 +24,9 @@ const RecepcionModal = ({ isOpen, donacionId, tipo, pendiente, unidad, onClose, 
   const [referencia, setReferencia] = useState('');
   const [observaciones, setObservaciones] = useState('');
   const [motivo, setMotivo] = useState('');
+  const [estantes, setEstantes] = useState<EstanteAlmacen[]>([]);
+  const [idEstante, setIdEstante] = useState('');
+  const [posicion, setPosicion] = useState('');
   const [error, setError] = useState('');
   const [guardando, setGuardando] = useState(false);
   const esDinero = tipo === 'ECONOMICO';
@@ -31,6 +35,11 @@ const RecepcionModal = ({ isOpen, donacionId, tipo, pendiente, unidad, onClose, 
     setDeclarada(String(pendiente));
     setAceptada(String(pendiente));
   }, [pendiente]);
+
+  useEffect(() => {
+    if (!isOpen || esDinero) return;
+    donacionApi.estantes().then(setEstantes).catch(() => setEstantes([]));
+  }, [isOpen, esDinero]);
 
   const guardar = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -54,7 +63,9 @@ const RecepcionModal = ({ isOpen, donacionId, tipo, pendiente, unidad, onClose, 
       const r = await donacionApi.registrarRecepcion(donacionId, {
         cantidad_declarada: d,
         cantidad_aceptada: a,
-        ...(esDinero ? { metodo_pago: metodo, referencia: referencia.trim() || null } : {}),
+        ...(esDinero
+          ? { metodo_pago: metodo, referencia: referencia.trim() || null }
+          : { id_estante: idEstante ? Number(idEstante) : null, posicion_detalle: posicion.trim() || null }),
         observaciones: observaciones.trim() || null,
         motivo_rechazo: motivo.trim() || null,
       });
@@ -70,23 +81,86 @@ const RecepcionModal = ({ isOpen, donacionId, tipo, pendiente, unidad, onClose, 
   };
 
   return (
-    <ModalBase isOpen={isOpen} titulo="Registrar recepción" subtitulo="Solo la cantidad aceptada pasará a estar disponible." onClose={onClose} bloqueado={guardando} ancho="lg"
-      pie={<><button type="button" className={btnSecundario} onClick={onClose} disabled={guardando}>Cancelar</button><button type="submit" form="form-recepcion" className={btnPrimario} disabled={guardando}>{guardando ? 'Guardando…' : 'Confirmar recepción'}</button></>}>
+    <ModalBase
+      isOpen={isOpen}
+      titulo="Registrar recepción"
+      subtitulo="Solo la cantidad aceptada pasará a estar disponible en inventario o caja."
+      onClose={onClose}
+      bloqueado={guardando}
+      ancho="lg"
+      pie={
+        <>
+          <button type="button" className={btnSecundario} onClick={onClose} disabled={guardando}>Cancelar</button>
+          <button type="submit" form="form-recepcion" className={btnPrimario} disabled={guardando}>{guardando ? 'Guardando…' : 'Confirmar recepción'}</button>
+        </>
+      }
+    >
       <form id="form-recepcion" onSubmit={guardar} className="space-y-4">
         <div className="rounded-xl border border-border bg-surface px-4 py-3">
           <p className="text-[10px] font-bold uppercase tracking-[0.12em] text-text-muted">Pendiente de recibir</p>
           <p className="mt-1 font-display text-2xl font-extrabold tabular-nums text-text">{formatoCantidad(pendiente, unidad)}</p>
-          <p className="mt-1 text-xs text-text-muted">Solo la cantidad aceptada y verificada aumentará el saldo disponible para asignaciones.</p>
         </div>
-        <label className="block text-sm font-medium text-text">Cantidad que el donante entregó<input className="mt-1 w-full rounded-xl border border-border bg-surface px-3 py-2" type="number" min="0.01" step="0.01" max={pendiente} value={declarada} onChange={e => { setDeclarada(e.target.value); setError(''); }} required /><span className="mt-1 block text-xs text-text-muted">No puede superar el pendiente de {formatoCantidad(pendiente, unidad)}.</span></label>
-        <label className="block text-sm font-medium text-text">Cantidad aceptada después de verificar<input className="mt-1 w-full rounded-xl border border-border bg-surface px-3 py-2" type="number" min="0" step="0.01" max={pendiente} value={aceptada} onChange={e => { setAceptada(e.target.value); setError(''); }} required /><span className="mt-1 block text-xs text-text-muted">Lo que no se acepte no se sumará al saldo.</span></label>
-        <div className="rounded-xl border border-success/25 bg-success-soft/40 px-3 py-2 text-sm text-text"><span className="font-semibold">Se agregará al saldo:</span> {formatoCantidad(Math.max(0, Math.min(Number(aceptada) || 0, pendiente)), unidad)}</div>
-        {esDinero && <>
-          <label className="block text-sm font-medium text-text">Método de pago<select className="mt-1 w-full rounded-xl border border-border bg-surface px-3 py-2" value={metodo} onChange={e => setMetodo(e.target.value)}><option value="EFECTIVO">Efectivo</option><option value="TRANSFERENCIA">Transferencia</option><option value="DEPOSITO">Depósito</option><option value="QR">QR</option></select></label>
-          {metodo !== 'EFECTIVO' && <label className="block text-sm font-medium text-text">Referencia de pago<input className="mt-1 w-full rounded-xl border border-border bg-surface px-3 py-2" value={referencia} onChange={e => setReferencia(e.target.value)} required maxLength={120} /></label>}
-        </>}
-        {Number(aceptada) < Number(declarada) && <label className="block text-sm font-medium text-text">Motivo del rechazo parcial o total<textarea className="mt-1 w-full rounded-xl border border-border bg-surface px-3 py-2" rows={2} value={motivo} onChange={e => { setMotivo(e.target.value); setError(''); }} required maxLength={500} /></label>}
-        <label className="block text-sm font-medium text-text">Observaciones (opcional)<textarea className="mt-1 w-full rounded-xl border border-border bg-surface px-3 py-2" rows={2} value={observaciones} onChange={e => setObservaciones(e.target.value)} maxLength={1000} /></label>
+        <label className="block text-sm font-medium text-text">
+          Cantidad que el donante entregó
+          <input className="mt-1 w-full rounded-xl border border-border bg-surface px-3 py-2" type="number" min="0.01" step="0.01" max={pendiente} value={declarada} onChange={(e) => { setDeclarada(e.target.value); setError(''); }} required />
+        </label>
+        <label className="block text-sm font-medium text-text">
+          Cantidad aceptada después de verificar
+          <input className="mt-1 w-full rounded-xl border border-border bg-surface px-3 py-2" type="number" min="0" step="0.01" max={pendiente} value={aceptada} onChange={(e) => { setAceptada(e.target.value); setError(''); }} required />
+        </label>
+        {!esDinero && Number(aceptada) > 0 && (
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 rounded-xl border border-border bg-surface p-3">
+            <label className="block text-xs font-semibold text-text">
+              Estante en almacén
+              <select className="mt-1 w-full rounded-xl border border-border bg-surface-elevated px-3 py-2 text-sm" value={idEstante} onChange={(e) => setIdEstante(e.target.value)}>
+                <option value="">Almacén general</option>
+                {estantes.map((e) => (
+                  <option key={e.id_estante} value={e.id_estante}>{e.codigo} · {e.pasillo} ({e.nombre})</option>
+                ))}
+              </select>
+            </label>
+            <label className="block text-xs font-semibold text-text">
+              Posición / Caja (opcional)
+              <input className="mt-1 w-full rounded-xl border border-border bg-surface-elevated px-3 py-2 text-sm" maxLength={80} value={posicion} onChange={(e) => setPosicion(e.target.value)} placeholder="Ej. Caja 2" />
+            </label>
+          </div>
+        )}
+        {esDinero && (
+          <>
+            <label className="block text-sm font-medium text-text">
+              Método de pago
+              <select className="mt-1 w-full rounded-xl border border-border bg-surface px-3 py-2" value={metodo} onChange={(e) => setMetodo(e.target.value)}>
+                <option value="EFECTIVO">Efectivo</option>
+                <option value="TRANSFERENCIA">Transferencia</option>
+                <option value="DEPOSITO">Depósito</option>
+                <option value="QR">QR</option>
+              </select>
+            </label>
+            {metodo !== 'EFECTIVO' && (
+              <label className="block text-sm font-medium text-text">
+                N.º de operación / referencia de pago
+                <input
+                  className="mt-1 w-full rounded-xl border border-border bg-surface px-3 py-2"
+                  value={referencia}
+                  onChange={(e) => setReferencia(e.target.value)}
+                  placeholder="Ej. N.º de operación o bancarización del comprobante"
+                  required
+                  maxLength={120}
+                />
+              </label>
+            )}
+          </>
+        )}
+        {Number(aceptada) < Number(declarada) && (
+          <label className="block text-sm font-medium text-text">
+            Motivo del rechazo parcial o total
+            <textarea className="mt-1 w-full rounded-xl border border-border bg-surface px-3 py-2" rows={2} value={motivo} onChange={(e) => { setMotivo(e.target.value); setError(''); }} required maxLength={500} />
+          </label>
+        )}
+        <label className="block text-sm font-medium text-text">
+          Observaciones (opcional)
+          <textarea className="mt-1 w-full rounded-xl border border-border bg-surface px-3 py-2" rows={2} value={observaciones} onChange={(e) => setObservaciones(e.target.value)} maxLength={1000} />
+        </label>
         {error && <p role="alert" className="rounded-lg border border-error/30 bg-error-soft px-3 py-2 text-sm text-error">{error}</p>}
       </form>
     </ModalBase>

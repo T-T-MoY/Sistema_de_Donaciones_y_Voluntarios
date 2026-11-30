@@ -80,6 +80,19 @@ export const campanaApi = {
     return res.data;
   },
 
+  listarSolicitudesActividades: async (): Promise<ParticipacionItem[]> => {
+    const res = await api.get('/campanas/actividades/solicitudes');
+    return res.data;
+  },
+
+  revisarSolicitudActividad: async (
+    idParticipacion: number,
+    estado: 'Confirmado' | 'Rechazado'
+  ): Promise<{ mensaje: string; participacion: ParticipacionItem }> => {
+    const res = await api.patch(`/campanas/actividades/solicitudes/${idParticipacion}`, { estado });
+    return res.data;
+  },
+
   desinscribirse: async (idActividad: number): Promise<{ mensaje: string }> => {
     const res = await api.post(`/campanas/actividades/${idActividad}/desinscribirse`);
     return res.data;

@@ -1,3 +1,5 @@
+import type { SolicitudAyuda, ApoyoAyuda } from '../../types/ayuda.types';
+import { MapaSelectorUbicacion } from '../donaciones/MapaRecojo';
 import { useState, type FormEvent } from 'react';
 import { ayudaApi } from '../../api/ayuda.api';
 import { useToast } from '../../context/ToastContext';
@@ -20,6 +22,8 @@ import {
 } from './Compartidos';
 
 interface Props {
+  solicitudes: SolicitudAyuda[];
+  apoyos: ApoyoAyuda[];
   fichas: FichaBeneficiario[];
   catalogos: CatalogosAyuda;
   admin: boolean;
@@ -39,8 +43,13 @@ const vacia: FichaDatos = {
   descripcion: '',
   estado: 'Pendiente',
   password: '',
+  tipo_documento_complementario: null,
+  documento_complementario: null,
+  foto_perfil: null,
 };
 export default function BeneficiariosTab({
+  solicitudes,
+  apoyos,
   fichas,
   catalogos,
   admin,
@@ -58,20 +67,33 @@ export default function BeneficiariosTab({
     [guardando, setGuardando] = useState(false),
     [error, setError] = useState(''),
     [guardado, setGuardado] = useState(false);
+  const [fotoPerfil, setFotoPerfil] = useState<File | null>(null),
+    [previewFoto, setPreviewFoto] = useState('');
+  const [solicitudAsociar, setSolicitudAsociar] = useState<number | null>(null);
   const toast = useToast();
-  const actualizar = (k: keyof FichaDatos, v: string | number) =>
+  const actualizar = (k: keyof FichaDatos, v: string | number | null) =>
     setDatos((d) => ({ ...d, [k]: v }));
   const abrir = (f: FichaBeneficiario | null) => {
     setSeleccion(f);
     setDatos(
       f
-        ? { ...f, descripcion: f.descripcion || '', telefono: f.telefono || '' }
+        ? {
+            ...f,
+            descripcion: f.descripcion || '',
+            telefono: f.telefono || '',
+            tipo_documento_complementario: f.tipo_documento_complementario ?? null,
+            documento_complementario: f.documento_complementario ?? null,
+            foto_perfil: f.foto_perfil ?? null,
+          }
         : { ...vacia },
     );
     setEditando(true);
     setModo('nueva');
     setError('');
     setGuardado(false);
+    setFotoPerfil(null);
+    setPreviewFoto(f?.foto_perfil || '');
+    setSolicitudAsociar(null);
   };
   const filtradas = fichas.filter(
     (f) =>
@@ -87,12 +109,20 @@ export default function BeneficiariosTab({
     setGuardando(true);
     setError('');
     try {
+      let fotoPerfilBase64 = datos.foto_perfil;
+      if (fotoPerfil && !fotoPerfilBase64) {
+        fotoPerfilBase64 = await archivoABase64(fotoPerfil);
+      }
       const f = await ayudaApi.guardarFicha(
         seleccion?.id_usuario || null,
-        datos,
+        { ...datos, foto_perfil: fotoPerfilBase64 },
+        solicitudAsociar || undefined,
       );
       setSeleccion(f);
       setDatos(f);
+      setFotoPerfil(null);
+      setPreviewFoto(f.foto_perfil || '');
+      setSolicitudAsociar(null);
       setGuardado(true);
       toast.exito(
         `Ficha BEN-${String(f.id_usuario).padStart(6, '0')} guardada.`,
@@ -103,6 +133,14 @@ export default function BeneficiariosTab({
     } finally {
       setGuardando(false);
     }
+  }
+  function archivoABase64(file: File): Promise<string> {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.readAsDataURL(file);
+      reader.onload = () => resolve(reader.result as string);
+      reader.onerror = (e) => reject(e);
+    });
   }
   if (editando)
     return (
@@ -223,6 +261,43 @@ export default function BeneficiariosTab({
                   onChange={(e) => actualizar('documento', e.target.value)}
                 />
               </Campo>
+              <Campo
+                titulo="Tipo de documento complementario"
+                ayuda="Opcional: Factura, Carnet u Otro"
+              >
+                <select
+                  className={claseInput}
+                  value={datos.tipo_documento_complementario || ''}
+                  onChange={(e) =>
+                    actualizar(
+                      'tipo_documento_complementario',
+                      e.target.value || null,
+                    )
+                  }
+                >
+                  <option value="">Selecciona un tipo</option>
+                  {['Factura', 'Carnet', 'Otro'].map((v) => (
+                    <option key={v} value={v}>{v}</option>
+                  ))}
+                </select>
+              </Campo>
+              <Campo
+                titulo="Número de documento complementario"
+                ayuda="Obligatorio si seleccionó un tipo de documento complementario"
+              >
+                <input
+                  className={claseInput}
+                  maxLength={100}
+                  value={datos.documento_complementario || ''}
+                  onChange={(e) =>
+                    actualizar(
+                      'documento_complementario',
+                      e.target.value || null,
+                    )
+                  }
+                  placeholder="Número de factura, carnet u otro"
+                />
+              </Campo>
               <Campo titulo="Nombres *">
                 <input
                   className={claseInput}
@@ -295,6 +370,53 @@ export default function BeneficiariosTab({
                   onChange={(e) => actualizar('direccion', e.target.value)}
                 />
               </Campo>
+              <MapaSelectorUbicacion
+                etiqueta="domicilio"
+                lat={datos.latitud ?? null}
+                lng={datos.longitud ?? null}
+                onSelect={(latitud, longitud) =>
+                  setDatos((d) => ({ ...d, latitud, longitud }))
+                }
+              />
+              {!seleccion || modo === 'nueva' ? (
+                <Campo
+                  titulo={
+                    seleccion ? 'Foto de perfil' : 'Foto de perfil *'
+                  }
+                  ayuda={
+                    seleccion
+                      ? 'Opcional. JPG o PNG, hasta 5 MB.'
+                      : 'Obligatorio. JPG o PNG, hasta 5 MB.'
+                  }
+                >
+                  <input
+                    className={claseInput}
+                    type="file"
+                    accept="image/jpeg,image/png"
+                    required={!seleccion || modo === 'nueva'}
+                    disabled={guardando}
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) {
+                        setFotoPerfil(f);
+                        const reader = new FileReader();
+                        reader.onload = () =>
+                          setPreviewFoto(reader.result as string);
+                        reader.readAsDataURL(f);
+                      }
+                    }}
+                  />
+                  {previewFoto && (
+                    <div className="mt-2 rounded-xl border border-border bg-surface p-2">
+                      <img
+                        src={previewFoto}
+                        alt="Vista previa foto de perfil"
+                        className="max-h-32 w-auto object-contain"
+                      />
+                    </div>
+                  )}
+                </Campo>
+              ) : null}
               <Campo titulo="Necesidad principal *">
                 <input
                   className={claseInput}
@@ -340,6 +462,39 @@ export default function BeneficiariosTab({
                 onChange={(e) => actualizar('descripcion', e.target.value)}
               />
             </Campo>
+            {!seleccion && admin && solicitudes.some(
+              (s) =>
+                (s.estado === 'Pendiente' || s.estado === 'Aprobada') &&
+                s.apoyos === 0
+            ) && (
+              <Campo
+                titulo="Asociar a solicitud de ayuda existente"
+                ayuda="Opcional. Vincula este beneficiario a una solicitud pendiente o aprobada sin apoyo."
+              >
+                <select
+                  className={claseInput}
+                  value={solicitudAsociar || ''}
+                  onChange={(e) =>
+                    setSolicitudAsociar(
+                      e.target.value ? Number(e.target.value) : null,
+                    )
+                  }
+                >
+                  <option value="">Ninguna</option>
+                  {solicitudes
+                    .filter(
+                      (s) =>
+                        (s.estado === 'Pendiente' || s.estado === 'Aprobada') &&
+                        s.apoyos === 0,
+                    )
+                    .map((s) => (
+                      <option key={s.id_solicitud} value={s.id_solicitud}>
+                        {s.codigo} · {s.beneficiario_nombre} · {s.estado}
+                      </option>
+                    ))}
+                </select>
+              </Campo>
+            )}
             <div className="flex flex-wrap justify-end gap-3">
               <button
                 className={btnSecundario}
@@ -449,16 +604,25 @@ export default function BeneficiariosTab({
               className="rounded-2xl border border-border bg-surface-elevated p-5 shadow-soft"
             >
               <div className="flex flex-wrap justify-between gap-3">
-                <div>
-                  <p className="text-xs font-bold tracking-wider text-primary">
-                    BEN-{String(f.id_usuario).padStart(6, '0')}
-                  </p>
-                  <h3 className="mt-1 font-display text-lg font-bold text-text">
-                    {f.nombre} {f.apellido}
-                  </h3>
-                  <p className="mt-1 text-xs text-text-muted">
-                    {f.tipo_beneficiario} · {f.tipo_documento} {f.documento}
-                  </p>
+                <div className="flex items-start gap-3">
+                  {f.foto_perfil && (
+                    <img
+                      src={f.foto_perfil}
+                      alt="Foto de perfil"
+                      className="w-12 h-12 rounded-full object-cover border border-border"
+                    />
+                  )}
+                  <div>
+                    <p className="text-xs font-bold tracking-wider text-primary">
+                      BEN-{String(f.id_usuario).padStart(6, '0')}
+                    </p>
+                    <h3 className="mt-1 font-display text-lg font-bold text-text">
+                      {f.nombre} {f.apellido}
+                    </h3>
+                    <p className="mt-1 text-xs text-text-muted">
+                      {f.tipo_beneficiario} · {f.tipo_documento} {f.documento}
+                    </p>
+                  </div>
                 </div>
                 <Estado valor={f.estado} />
               </div>
@@ -472,7 +636,28 @@ export default function BeneficiariosTab({
                 <div>
                   <dt className="text-xs text-text-subtle">Dirección</dt>
                   <dd className="text-text-muted">{f.direccion}</dd>
+                  {f.latitud != null && f.longitud != null && (
+                    <a
+                      href={`https://www.google.com/maps/search/?api=1&query=${f.latitud},${f.longitud}`}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="mt-1 text-xs text-primary underline hover:text-primary/80"
+                    >
+                      Ver en Google Maps
+                    </a>
+                  )}
                 </div>
+                {f.tipo_documento_complementario && f.documento_complementario && (
+                  <div>
+                    <dt className="text-xs text-text-subtle">
+                      Documento complementario
+                    </dt>
+                    <dd className="font-medium text-text">
+                      {f.tipo_documento_complementario}:{' '}
+                      {f.documento_complementario}
+                    </dd>
+                  </div>
+                )}
                 <div>
                   <dt className="text-xs text-text-subtle">Contacto</dt>
                   <dd className="break-words text-text-muted">
@@ -481,6 +666,39 @@ export default function BeneficiariosTab({
                   </dd>
                 </div>
               </dl>
+              <details className="mb-4 text-sm text-text">
+                <summary className="cursor-pointer font-semibold">
+                  Solicitudes y beneficios recibidos
+                </summary>
+                {solicitudes.some(
+                  (s) => s.beneficiario_usuario_id === f.id_usuario,
+                ) ? (
+                  solicitudes
+                    .filter((s) => s.beneficiario_usuario_id === f.id_usuario)
+                    .map((s) => (
+                      <div
+                        key={s.id_solicitud}
+                        className="mt-2 border-t border-border pt-2"
+                      >
+                        <p>
+                          {s.codigo} · {s.tipo_ayuda} · {s.estado}
+                        </p>
+                        <p>{s.descripcion}</p>
+                        {apoyos
+                          .filter((a) => a.id_solicitud === s.id_solicitud)
+                          .map((a) => (
+                            <p key={a.id_apoyo}>
+                              {a.estado === 'Entregada' ? 'Recibió' : a.estado}:{' '}
+                              {a.tipo_apoyo} {a.cantidad} {a.unidad}{' '}
+                              {a.fecha_entrega}
+                            </p>
+                          ))}
+                      </div>
+                    ))
+                ) : (
+                  <p>Sin solicitudes registradas.</p>
+                )}
+              </details>
               {f.estado_cuenta !== 'Activo' && (
                 <p className="mb-3 text-sm text-error">
                   Cuenta {f.estado_cuenta.toLowerCase()}

@@ -2,34 +2,38 @@
 -- DATOS DE PRUEBA: MÓDULO GESTIÓN DE USUARIOS
 -- =========================================================
 
--- 1. TABLA BASE: USUARIO (12 registros)
-INSERT INTO usuario (id_usuario, nombre, apellido, correo, telefono, password, estado, fecha_registro) VALUES
+-- 1. TABLA BASE: USUARIO (19 registros)
+INSERT INTO usuario (id_usuario, nombre, apellido, correo, telefono, password, estado, fecha_registro, foto_url) VALUES
 -- Administradores (IDs 1 y 2)
-(1, 'Carla', 'Mamani Quispe', 'carla.admin@donacionesbo.org', '71234567', '$2a$12$SYkWhr2bVMvKyYplaVy.VeNLKFFtY6tMDp6E9MmPp2Rzqb7qgM2RO', 'Activo', '2026-01-10 09:00:00'),
-(2, 'Jorge', 'Fernandez Rojas', 'jorge.admin@donacionesbo.org', '71234568', '$2a$12$SYkWhr2bVMvKyYplaVy.VeNLKFFtY6tMDp6E9MmPp2Rzqb7qgM2RO', 'Activo', '2026-01-11 09:30:00'),
+(1, 'Carla', 'Mamani Quispe', 'carla.admin@donacionesbo.org', '71234567', '$2a$12$SYkWhr2bVMvKyYplaVy.VeNLKFFtY6tMDp6E9MmPp2Rzqb7qgM2RO', 'Activo', '2026-01-10 09:00:00', '/uploads/perfiles/1795659256573.png'),
+(2, 'Jorge', 'Fernandez Rojas', 'jorge.admin@donacionesbo.org', '71234568', '$2a$12$SYkWhr2bVMvKyYplaVy.VeNLKFFtY6tMDp6E9MmPp2Rzqb7qgM2RO', 'Activo', '2026-01-11 09:30:00', NULL),
 
 -- Beneficiarios (IDs 3, 4 y 5)
-(3, 'Rosa', 'Chambi Aguilar', 'rosa.chambi@gmail.com', '76001121', '$2a$12$SYkWhr2bVMvKyYplaVy.VeNLKFFtY6tMDp6E9MmPp2Rzqb7qgM2RO', 'Activo', '2026-02-01 10:00:00'),
-(4, 'Hector', 'Poma Yujra', 'hector.poma@gmail.com', '76001122', '$2a$12$SYkWhr2bVMvKyYplaVy.VeNLKFFtY6tMDp6E9MmPp2Rzqb7qgM2RO', 'Activo', '2026-02-02 11:15:00'),
-(5, 'Ana', 'Torrez Vidal', 'comedor.esperanza@gmail.com', '76001123', '$2a$12$SYkWhr2bVMvKyYplaVy.VeNLKFFtY6tMDp6E9MmPp2Rzqb7qgM2RO', 'Activo', '2026-02-03 14:20:00'),
+(3, 'Rosa', 'Chambi Aguilar', 'rosa.chambi@gmail.com', '76001121', '$2a$12$SYkWhr2bVMvKyYplaVy.VeNLKFFtY6tMDp6E9MmPp2Rzqb7qgM2RO', 'Activo', '2026-02-01 10:00:00', NULL),
+(4, 'Hector', 'Poma Yujra', 'hector.poma@gmail.com', '76001122', '$2a$12$SYkWhr2bVMvKyYplaVy.VeNLKFFtY6tMDp6E9MmPp2Rzqb7qgM2RO', 'Activo', '2026-02-02 11:15:00', NULL),
+(5, 'Ana', 'Torrez Vidal', 'comedor.esperanza@gmail.com', '76001123', '$2a$12$SYkWhr2bVMvKyYplaVy.VeNLKFFtY6tMDp6E9MmPp2Rzqb7qgM2RO', 'Activo', '2026-02-03 14:20:00', NULL),
 
 -- Donantes (IDs 6, 7, 8 y 9)
-(6, 'Diego', 'Ramirez Soto', 'diego.ramirez@gmail.com', '76002201', '$2a$12$SYkWhr2bVMvKyYplaVy.VeNLKFFtY6tMDp6E9MmPp2Rzqb7qgM2RO', 'Activo', '2026-02-05 15:00:00'),
-(7, 'Sofia', 'Paredes Rivas', 'sofia.paredes@gmail.com', '76002202', '$2a$12$SYkWhr2bVMvKyYplaVy.VeNLKFFtY6tMDp6E9MmPp2Rzqb7qgM2RO', 'Activo', '2026-02-06 16:30:00'),
-(8, 'Andres', 'Guzman Flores', 'andres.guzman@gmail.com', '76002203', '$2a$12$SYkWhr2bVMvKyYplaVy.VeNLKFFtY6tMDp6E9MmPp2Rzqb7qgM2RO', 'Activo', '2026-02-07 09:45:00'),
-(9, 'Paola', 'Duran Vega', 'paola.duran@gmail.com', '76002204', '$2a$12$SYkWhr2bVMvKyYplaVy.VeNLKFFtY6tMDp6E9MmPp2Rzqb7qgM2RO', 'Inactivo', '2026-02-08 13:00:00'), -- Cuenta inactiva para pruebas
+(6, 'Diego', 'Ramirez Soto', 'diego.ramirez@gmail.com', '76002201', '$2a$12$SYkWhr2bVMvKyYplaVy.VeNLKFFtY6tMDp6E9MmPp2Rzqb7qgM2RO', 'Activo', '2026-02-05 15:00:00', NULL),
+(7, 'Sofia', 'Paredes Rivas', 'sofia.paredes@gmail.com', '76002202', '$2a$12$SYkWhr2bVMvKyYplaVy.VeNLKFFtY6tMDp6E9MmPp2Rzqb7qgM2RO', 'Activo', '2026-02-06 16:30:00', NULL),
+(8, 'Andres', 'Guzman Flores', 'andres.guzman@gmail.com', '76002203', '$2a$12$SYkWhr2bVMvKyYplaVy.VeNLKFFtY6tMDp6E9MmPp2Rzqb7qgM2RO', 'Activo', '2026-02-07 09:45:00', NULL),
+(9, 'Paola', 'Duran Vega', 'paola.duran@gmail.com', '76002204', '$2a$12$SYkWhr2bVMvKyYplaVy.VeNLKFFtY6tMDp6E9MmPp2Rzqb7qgM2RO', 'Inactivo', '2026-02-08 13:00:00', NULL), -- Cuenta inactiva para pruebas
 
 -- Voluntarios (IDs 10, 11 y 12)
-(10, 'Luis', 'Choque Apaza', 'luis.choque@gmail.com', '76003301', '$2a$12$SYkWhr2bVMvKyYplaVy.VeNLKFFtY6tMDp6E9MmPp2Rzqb7qgM2RO', 'Activo', '2026-02-10 08:30:00'),
-(11, 'Valeria', 'Nina Choque', 'valeria.nina@gmail.com', '76003302', '$2a$12$SYkWhr2bVMvKyYplaVy.VeNLKFFtY6tMDp6E9MmPp2Rzqb7qgM2RO', 'Activo', '2026-02-11 10:15:00'),
-(12, 'Sebastian', 'Vega Luna', 'sebastian.vega@gmail.com', '76003303', '$2a$12$SYkWhr2bVMvKyYplaVy.VeNLKFFtY6tMDp6E9MmPp2Rzqb7qgM2RO', 'Activo', '2026-02-12 17:00:00'),
+(10, 'Luis', 'Choque Apaza', 'luis.choque@gmail.com', '76003301', '$2a$12$SYkWhr2bVMvKyYplaVy.VeNLKFFtY6tMDp6E9MmPp2Rzqb7qgM2RO', 'Activo', '2026-02-10 08:30:00', NULL),
+(11, 'Valeria', 'Nina Choque', 'valeria.nina@gmail.com', '76003302', '$2a$12$SYkWhr2bVMvKyYplaVy.VeNLKFFtY6tMDp6E9MmPp2Rzqb7qgM2RO', 'Activo', '2026-02-11 10:15:00', NULL),
+(12, 'Sebastian', 'Vega Luna', 'sebastian.vega@gmail.com', '76003303', '$2a$12$SYkWhr2bVMvKyYplaVy.VeNLKFFtY6tMDp6E9MmPp2Rzqb7qgM2RO', 'Activo', '2026-02-12 17:00:00', NULL),
 
 -- Nuevos usuarios para casos de prueba en campañas y actividades (IDs 13 a 17)
-(13, 'Mariana', 'Rios Gomez', 'mariana.rios@gmail.com', '76004401', '$2a$12$SYkWhr2bVMvKyYplaVy.VeNLKFFtY6tMDp6E9MmPp2Rzqb7qgM2RO', 'Activo', '2026-02-15 10:00:00'),
-(14, 'Rodrigo', 'Mendez Paz', 'rodrigo.mendez@gmail.com', '76004402', '$2a$12$SYkWhr2bVMvKyYplaVy.VeNLKFFtY6tMDp6E9MmPp2Rzqb7qgM2RO', 'Activo', '2026-02-16 11:30:00'),
-(15, 'Gabriela', 'Morales Quiroga', 'gabriela.morales@gmail.com', '76004403', '$2a$12$SYkWhr2bVMvKyYplaVy.VeNLKFFtY6tMDp6E9MmPp2Rzqb7qgM2RO', 'Activo', '2026-02-17 14:00:00'),
-(16, 'Fernando', 'Castro Flores', 'fernando.castro@gmail.com', '76004404', '$2a$12$SYkWhr2bVMvKyYplaVy.VeNLKFFtY6tMDp6E9MmPp2Rzqb7qgM2RO', 'Activo', '2026-02-18 16:15:00'),
-(17, 'Lucia', 'Fernandez Prado', 'lucia.fernandez@gmail.com', '76004405', '$2a$12$SYkWhr2bVMvKyYplaVy.VeNLKFFtY6tMDp6E9MmPp2Rzqb7qgM2RO', 'Activo', '2026-02-19 09:20:00');
+(13, 'Mariana', 'Rios Gomez', 'mariana.rios@gmail.com', '76004401', '$2a$12$SYkWhr2bVMvKyYplaVy.VeNLKFFtY6tMDp6E9MmPp2Rzqb7qgM2RO', 'Activo', '2026-02-15 10:00:00', NULL),
+(14, 'Rodrigo', 'Mendez Paz', 'rodrigo.mendez@gmail.com', '76004402', '$2a$12$SYkWhr2bVMvKyYplaVy.VeNLKFFtY6tMDp6E9MmPp2Rzqb7qgM2RO', 'Activo', '2026-02-16 11:30:00', NULL),
+(15, 'Gabriela', 'Morales Quiroga', 'gabriela.morales@gmail.com', '76004403', '$2a$12$SYkWhr2bVMvKyYplaVy.VeNLKFFtY6tMDp6E9MmPp2Rzqb7qgM2RO', 'Activo', '2026-02-17 14:00:00', NULL),
+(16, 'Fernando', 'Castro Flores', 'fernando.castro@gmail.com', '76004404', '$2a$12$SYkWhr2bVMvKyYplaVy.VeNLKFFtY6tMDp6E9MmPp2Rzqb7qgM2RO', 'Activo', '2026-02-18 16:15:00', NULL),
+(17, 'Lucia', 'Fernandez Prado', 'lucia.fernandez@gmail.com', '76004405', '$2a$12$SYkWhr2bVMvKyYplaVy.VeNLKFFtY6tMDp6E9MmPp2Rzqb7qgM2RO', 'Activo', '2026-02-19 09:20:00', NULL),
+
+-- Usuarios adicionales registrados (IDs 18 y 19)
+(18, 'Limbert Moises', 'Perez Herrera', 'moy734110@gmail.com', '68024443', '$2b$10$HJSfSsd.uhU3gRlMGs6B3OHpuDSqtR.dJhg6MSPx6AHiVusEHMJoi', 'Activo', '2026-11-26 03:54:34.895854', '/uploads/perfiles/1795842886537.jpeg'),
+(19, 'Adrian Joel', 'Apaza Conde', 'adrian1101apz@gmail.com', '76211753', '$2b$10$nwxbpD.ID1BGeqxmPNDcE.pdsvFnaV2jQNVKdupWiauF27yxK1E02', 'Activo', '2026-11-28 02:58:07.676628', '/uploads/perfiles/1795834750349.jpg');
 
 
 -- =========================================================
@@ -42,7 +46,7 @@ INSERT INTO administrador (id_usuario) VALUES
 (2);
 
 -- ---------- DONANTE ----------
--- Todos los que se registran nacen como donantes (IDs 3 a 12),
+-- Todos los que se registran nacen como donantes (IDs 3 a 19),
 -- los que no dieron ubicación quedan con dirección y coordenadas NULL.
 INSERT INTO donante (id_usuario, direccion, ubi_latitud, ubi_longitud) VALUES
 (3,  NULL, NULL, NULL),
@@ -59,12 +63,15 @@ INSERT INTO donante (id_usuario, direccion, ubi_latitud, ubi_longitud) VALUES
 (14, NULL, NULL, NULL),
 (15, 'Calle 21 de Calacoto #450, La Paz', -16.53812000, -68.08234000),
 (16, NULL, NULL, NULL),
-(17, NULL, NULL, NULL);
+(17, NULL, NULL, NULL),
+(18, NULL, NULL, NULL),
+(19, NULL, NULL, NULL);
 
 -- ---------- VOLUNTARIO ----------
 -- Luis (10): coordinador, aprobado por el admin Carla (1)
 -- Valeria (11): aprobada por el coordinador Luis (10)
--- Sebastian (12): Pendiente, para probar la aprobación
+-- Sebastian (12): inicia como Pendiente y queda Aprobado automáticamente al
+--   registrar asistencia en la actividad 5 (regla de negocio del sistema)
 INSERT INTO voluntario (id_usuario, habilidades, disponibilidad, fecha_registro, es_coordinador, estado, revisado_por, fecha_revision) VALUES
 (10, ARRAY['Logistica', 'Conduccion y Transporte', 'Carga'], 'Fines de semana', '2026-02-10 08:30:00', TRUE, 'Aprobado', 1, '2026-02-10 12:00:00'),
 (11, ARRAY['Primeros Auxilios', 'Atencion Social', 'Organizacion'], 'Tardes (14:00 - 19:00)', '2026-02-11 10:15:00', FALSE, 'Aprobado', 10, '2026-02-12 09:00:00'),
@@ -87,6 +94,7 @@ INSERT INTO beneficiario (id_usuario, tipo_beneficiario, documento, direccion, n
 -- 3. SINCRONIZAR SECUENCIA DE IDs EN POSTGRESQL
 -- =========================================================
 SELECT setval('usuario_id_usuario_seq', (SELECT MAX(id_usuario) FROM usuario));
+
 -- =========================================================
 -- 4. CATÁLOGOS INICIALES DE GESTIÓN DE DONACIONES
 -- Se agregan al mismo archivo de inserts; no se modifican los registros
@@ -174,7 +182,7 @@ INSERT INTO donacion (id_donacion, codigo, donante_usuario_id, registrado_por_us
 -- Donación orientada a Solicitud de Ayuda Familiar
 (7, 'DON-2026-0007', 6, 1, NULL, 'ALIMENTO', 'ONLINE', 25.00, 25.00, 'Canasta con víveres para apoyo a familias vulnerables', '2026-03-05 09:15:00', NULL, 'ASIGNADA_TOTAL'),
 -- Donación Campaña 5 (Yungas)
-(8, 'DON-2026-0008', 15, 1, NULL, 'ECONOMICO', 'TRANSFERENCIA', 5000.00, 5000.00, 'Aporte solidario para compra de herramientas y cemento (Campaña Yungas)', '2026-02-18 10:00:00', 5, 'REGISTRADA')
+(8, 'DON-2026-0008', 15, 1, NULL, 'ECONOMICO', 'ONLINE', 5000.00, 5000.00, 'Aporte solidario para compra de herramientas y cemento (Campaña Yungas)', '2026-02-18 10:00:00', 5, 'REGISTRADA')
 ON CONFLICT (id_donacion) DO UPDATE 
 SET codigo = EXCLUDED.codigo, campana_id = EXCLUDED.campana_id, estado = EXCLUDED.estado;
 
@@ -196,12 +204,30 @@ INSERT INTO detalle_economico (id_donacion, monto, moneda_codigo, metodo_pago, r
 (8, 5000.00, 'BOB', 'TRANSFERENCIA', 'BNB-TR-99081234')
 ON CONFLICT (id_donacion) DO NOTHING;
 
+-- Recepciones: reflejan lo efectivamente recibido en donacion.cantidad_recibida.
+-- Las recepciones de BIEN disparan fn_ingresar_donacion_a_inventario y crean
+-- las partidas del inventario central; las de DINERO no generan existencias.
+INSERT INTO donacion_recepciones
+    (id_recepcion, donacion_id, tipo_recepcion, cantidad_declarada, cantidad_aceptada,
+     metodo_pago, referencia, fecha_recepcion, recibido_por_usuario_id, estado, observaciones)
+VALUES
+    (1, 1, 'BIEN',   50.00,   50.00, NULL,          NULL,                  '2026-03-02 11:00:00', 1, 'ACEPTADA', 'Arroz verificado y pesado en almacén central.'),
+    (2, 2, 'BIEN',   30.00,   30.00, NULL,          NULL,                  '2026-03-03 15:00:00', 1, 'ACEPTADA', 'Chompas clasificadas por talla.'),
+    (3, 3, 'DINERO', 1500.00, 1500.00, 'QR',        'BCP-QR-891230491',    '2026-03-04 17:00:00', 1, 'ACEPTADA', 'Pago por QR conciliado en cuenta institucional.'),
+    (4, 4, 'DINERO', 800.00,  800.00,  'TRANSFERENCIA', 'BNB-TR-40019283', '2026-02-20 12:00:00', 1, 'ACEPTADA', 'Transferencia bancaria verificada.'),
+    (5, 5, 'BIEN',   100.00,  100.00, NULL,          NULL,                  '2026-01-25 16:30:00', 1, 'ACEPTADA', 'Paquetes escolares contados y sellados.'),
+    (6, 6, 'BIEN',   20.00,   20.00, NULL,          NULL,                  '2026-03-04 18:00:00', 1, 'ACEPTADA', 'Frazadas recibidas en la oficina de acopio.'),
+    (7, 7, 'BIEN',   25.00,   25.00, NULL,          NULL,                  '2026-03-05 10:00:00', 1, 'ACEPTADA', 'Canastas armadas y verificadas.'),
+    (8, 8, 'DINERO', 5000.00, 5000.00, 'TRANSFERENCIA', 'BNB-TR-99081234', '2026-02-18 11:00:00', 1, 'ACEPTADA', 'Aporte conciliado para la campaña de los Yungas.')
+ON CONFLICT (id_recepcion) DO NOTHING;
+
 SELECT setval('donacion_codigo_seq', COALESCE((SELECT MAX(id_donacion) FROM donacion), 8));
 
 -- Asignación de Donaciones a Beneficiarios y Solicitudes
 INSERT INTO asignacion_donacion (id_asignacion, donacion_id, beneficiario_usuario_id, solicitud_ayuda_id, cantidad, fecha_asignacion, administrador_usuario_id, estado, observaciones) VALUES
 (1, 7, 4, 1, 25.00, '2026-03-06 10:00:00', 1, 'ACTIVA', 'Asignada a la Familia Poma según solicitud de ayuda evaluada'),
-(2, 1, 5, NULL, 20.00, '2026-03-07 11:30:00', 1, 'ACTIVA', 'Entrega parcial de 20 kg de arroz para Comedor Infantil Esperanza')
+(2, 1, 5, NULL, 20.00, '2026-03-07 11:30:00', 1, 'ACTIVA', 'Entrega parcial de 20 kg de arroz para Comedor Infantil Esperanza'),
+(3, 5, 5, NULL, 100.00, '2026-02-19 09:00:00', 1, 'ACTIVA', 'Asignación total de kits escolares al Comedor Infantil Esperanza')
 ON CONFLICT (id_asignacion) DO NOTHING;
 
 -- ---------- ACTIVIDADES (Campañas, Solicitudes e Inventario) ----------
@@ -399,5 +425,160 @@ SELECT setval('participa_id_participacion_seq', COALESCE((SELECT MAX(id_particip
 SELECT setval('donacion_codigo_seq', GREATEST((SELECT last_value FROM donacion_codigo_seq), COALESCE((SELECT MAX(id_donacion) FROM donacion), 1) + 10));
 SELECT setval('comprobante_donacion_seq', GREATEST((SELECT last_value FROM comprobante_donacion_seq), COALESCE((SELECT MAX(id_comprobante) FROM comprobante_donacion), 1) + 10));
 
+-- =========================================================
+-- ESTANTES INICIALES DE ALMACÉN (MÓDULO 2 - GRUPO 13)
+-- =========================================================
+INSERT INTO almacen_estante (codigo, nombre, pasillo, nivel, tipo_permitido, capacidad_ref) VALUES
+    ('EST-A1', 'Alimentos secos y granos',        'Pasillo A', 'Nivel 1', 'ALIMENTO', 'Bultos y sacos'),
+    ('EST-A2', 'Enlatados y no perecederos',      'Pasillo A', 'Nivel 2', 'ALIMENTO', 'Cajas medianas'),
+    ('EST-A3', 'Lácteos y bebidas',               'Pasillo A', 'Nivel 3', 'ALIMENTO', 'Paquetes y bidones'),
+    ('EST-B1', 'Ropa y calzado',                  'Pasillo B', 'Nivel 1', 'MATERIAL', 'Bolsas y cajas'),
+    ('EST-B2', 'Frazadas y ropa de abrigo',       'Pasillo B', 'Nivel 2', 'MATERIAL', 'Estantería amplia'),
+    ('EST-C1', 'Higiene personal y limpieza',     'Pasillo C', 'Nivel 1', 'MATERIAL', 'Cajas pequeñas'),
+    ('EST-D1', 'Artículos pesados / voluminosos', 'Zona D',    'Piso',    'TODOS',    'Muebles, colchones, equipos')
+ON CONFLICT (codigo) DO NOTHING;
+
+UPDATE inventario i
+   SET id_estante = (
+         SELECT id_estante FROM almacen_estante
+          WHERE codigo = CASE WHEN i.tipo_item = 'ALIMENTO' THEN 'EST-A1' ELSE 'EST-B1' END
+          LIMIT 1
+       ),
+       ubicacion = CASE
+         WHEN i.tipo_item = 'ALIMENTO' THEN 'EST-A1 · Pasillo A · Nivel 1 (Alimentos secos y granos)'
+         ELSE 'EST-B1 · Pasillo B · Nivel 1 (Ropa y calzado)'
+       END
+ WHERE i.id_estante IS NULL;
+
+SELECT setval('almacen_estante_id_estante_seq', COALESCE((SELECT MAX(id_estante) FROM almacen_estante), 1));
+SELECT setval('donacion_recojo_id_recojo_seq', COALESCE((SELECT MAX(id_recojo) FROM donacion_recojo), 1));
+SELECT setval('donacion_gasto_recojo_id_gasto_seq', COALESCE((SELECT MAX(id_gasto) FROM donacion_gasto_recojo), 1));
+
+-- =========================================================
+-- DATOS DE PRUEBA MÓDULO 4: GESTIÓN DE VOLUNTARIOS (UNIFICADO)
+-- =========================================================
+-- =========================================================
+-- DATOS DE PRUEBA: MODULO 4 - GESTION DE VOLUNTARIOS
+-- Base de datos: bd_donaciones_voluntariado
+-- =========================================================
 
 
+-- =========================================================
+-- 1. DISPONIBILIDAD DE VOLUNTARIOS
+-- =========================================================
+
+INSERT INTO disponibilidad_voluntario
+(id_voluntario, dia_semana, hora_inicio, hora_fin, estado)
+SELECT v.id_voluntario, v.dia, v.inicio, v.fin, TRUE
+FROM (VALUES
+    -- Luis Choque (Coordinador)
+    (10, 'Sabado',  '08:00'::TIME, '13:00'::TIME),
+    (10, 'Domingo', '08:00'::TIME, '12:00'::TIME),
+
+    -- Valeria Nina
+    (11, 'Lunes',     '14:00'::TIME, '19:00'::TIME),
+    (11, 'Miercoles', '14:00'::TIME, '19:00'::TIME),
+    (11, 'Viernes',   '14:00'::TIME, '19:00'::TIME),
+
+    -- Sebastian Vega
+    (12, 'Lunes',    '08:00'::TIME, '17:00'::TIME),
+    (12, 'Martes',   '08:00'::TIME, '17:00'::TIME),
+    (12, 'Miercoles','08:00'::TIME, '17:00'::TIME),
+    (12, 'Jueves',   '08:00'::TIME, '17:00'::TIME),
+    (12, 'Viernes',  '08:00'::TIME, '17:00'::TIME)
+
+) AS v(id_voluntario, dia, inicio, fin)
+WHERE NOT EXISTS (
+    SELECT 1
+    FROM disponibilidad_voluntario d
+    WHERE d.id_voluntario = v.id_voluntario
+      AND d.dia_semana = v.dia
+      AND d.hora_inicio = v.inicio
+      AND d.hora_fin = v.fin
+);
+
+-- =========================================================
+-- 2. HISTORIAL ADMINISTRATIVO DE VOLUNTARIOS
+-- =========================================================
+
+INSERT INTO historial_voluntario
+(id_voluntario, estado_anterior, estado_nuevo,
+ cambiado_por, motivo, fecha_cambio)
+
+SELECT
+    v.id_voluntario,
+    v.estado_anterior,
+    v.estado_nuevo,
+    v.cambiado_por,
+    v.motivo,
+    v.fecha_cambio
+FROM (VALUES
+
+    -- Luis: aprobado por la administradora Carla (ID 1)
+    (10, 'Pendiente'::VARCHAR, 'Aprobado'::VARCHAR,
+     1, 'Solicitud aprobada. Cuenta con habilidades de logística, conducción y transporte.',
+     '2026-02-10 12:00:00'::TIMESTAMP),
+
+    -- Valeria: aprobada por el coordinador Luis (ID 10)
+    (11, 'Pendiente'::VARCHAR, 'Aprobado'::VARCHAR,
+     10, 'Solicitud aprobada. Cuenta con conocimientos de primeros auxilios y atención social.',
+     '2026-02-12 09:00:00'::TIMESTAMP),
+
+    -- Sebastian: solicitud pendiente de revisión
+    (12, NULL::VARCHAR, 'Pendiente'::VARCHAR,
+     NULL, 'Solicitud registrada. Pendiente de revisión administrativa.',
+     '2026-02-12 17:00:00'::TIMESTAMP)
+
+) AS v(
+    id_voluntario,
+    estado_anterior,
+    estado_nuevo,
+    cambiado_por,
+    motivo,
+    fecha_cambio
+)
+WHERE NOT EXISTS (
+    SELECT 1
+    FROM historial_voluntario h
+    WHERE h.id_voluntario = v.id_voluntario
+      AND h.fecha_cambio = v.fecha_cambio
+);
+
+
+-- =========================================================
+-- FIN DEL MODULO 4
+-- =========================================================
+
+-- Backfill historial para voluntarios sin registro previo
+INSERT INTO historial_voluntario
+    (id_voluntario, estado_anterior, estado_nuevo, cambiado_por, motivo, fecha_cambio)
+SELECT
+    v.id_usuario,
+    NULL,
+    v.estado,
+    v.revisado_por,
+    v.motivo_rechazo,
+    COALESCE(v.fecha_revision, v.fecha_registro, CURRENT_TIMESTAMP)
+FROM voluntario v
+WHERE v.estado IN ('Pendiente', 'Aprobado', 'Rechazado')
+  AND NOT EXISTS (
+      SELECT 1
+      FROM historial_voluntario h
+      WHERE h.id_voluntario = v.id_usuario
+  );
+
+SELECT setval('disponibilidad_voluntario_id_disponibilidad_seq', COALESCE((SELECT MAX(id_disponibilidad) FROM disponibilidad_voluntario), 1));
+SELECT setval('historial_voluntario_id_historial_seq', COALESCE((SELECT MAX(id_historial) FROM historial_voluntario), 1));
+
+-- =========================================================
+-- CUENTA TÉCNICA PARA DONACIONES PÚBLICAS ANÓNIMAS (SIN LOGIN)
+-- Estado 'Inactivo' impide cualquier inicio de sesión.
+-- =========================================================
+INSERT INTO usuario (nombre, apellido, correo, telefono, password, estado)
+SELECT 'Portal', 'Público Web', 'portal.publico@donacionesbo.org', NULL,
+       '$2a$12$SYkWhr2bVMvKyYplaVy.VeNLKFFtY6tMDp6E9MmPp2Rzqb7qgM2RO', 'Inactivo'
+WHERE NOT EXISTS (
+    SELECT 1 FROM usuario WHERE correo = 'portal.publico@donacionesbo.org'
+);
+
+SELECT setval('usuario_id_usuario_seq', COALESCE((SELECT MAX(id_usuario) FROM usuario), 1));

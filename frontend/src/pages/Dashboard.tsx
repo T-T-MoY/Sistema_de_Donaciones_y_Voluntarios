@@ -3,6 +3,7 @@ import { useAuth } from '../context/AuthContext';
 import { useToast } from '../context/ToastContext';
 import { Link } from 'react-router-dom';
 import { usuarioApi } from '../api/usuario.api';
+import donacionApi from '../api/donacion.api';
 import ConfirmModal from '../components/ui/ConfirmModal';
 import type { SolicitudVoluntario, SolicitudBeneficiario } from '../types/usuario.types';
 
@@ -76,7 +77,7 @@ const KPIS_POR_ROL: Record<RolKey, Kpi[]> = {
         { clave: 'convocatorias', etiqueta: 'Convocatorias', valor: '8', detalle: 'Disponibles', delta: '+3', tendencia: 'up', icono: ICONOS.megafono, acento: 'bg-success-soft text-success' },
     ],
     donante: [
-        { clave: 'donaciones', etiqueta: 'Donaciones', valor: '3', detalle: 'Aportes realizados', delta: '+1', tendencia: 'up', icono: ICONOS.corazon, acento: 'bg-success-soft text-success' },
+        { clave: 'donaciones', etiqueta: 'Mis donaciones', valor: '0', detalle: 'Tus aportes personales', delta: 'Propio', tendencia: 'flat', icono: ICONOS.corazon, acento: 'bg-success-soft text-success' },
         { clave: 'campanas', etiqueta: 'Campañas', valor: '2', detalle: 'Apoyadas este año', delta: '2026', tendencia: 'flat', icono: ICONOS.megafono, acento: 'bg-primary-soft text-primary' },
         { clave: 'impacto', etiqueta: 'Impacto', valor: '45', detalle: 'Personas alcanzadas', delta: '+12', tendencia: 'up', icono: ICONOS.tendencia, acento: 'bg-warning-soft text-warning' },
         { clave: 'voluntariados', etiqueta: 'Voluntariados', valor: '1', detalle: 'Participación activa', delta: 'Activo', tendencia: 'flat', icono: ICONOS.usuarios, acento: 'bg-info-soft text-info' },
@@ -166,7 +167,7 @@ const MODULOS_POR_ROL: Record<RolKey, Modulo[]> = {
             clave: 'reportes-admin',
             rol: 'admin',
             rolEtiqueta: 'Administración',
-            to: '/donaciones?seccion=reportes',
+            to: '/reportes',
             titulo: 'Reportes y Métricas',
             descripcion: 'Analizá donaciones, campañas activas y participación de voluntarios.',
             cta: 'Ver Estadísticas',
@@ -202,6 +203,19 @@ const MODULOS_POR_ROL: Record<RolKey, Modulo[]> = {
             iconoBg: 'bg-success-soft text-success',
             badge: 'Jornadas',
             badgeClass: 'bg-success-soft text-success',
+        },
+        {
+            clave: 'reportes-coordinador',
+            rol: 'coordinador',
+            rolEtiqueta: 'Coordinación',
+            to: '/reportes',
+            titulo: 'Reportes y Notificaciones',
+            descripcion: 'Consulta la actividad del voluntariado y comunica avisos a tu equipo autorizado.',
+            cta: 'Abrir módulo',
+            icono: ICONOS.grafico,
+            iconoBg: 'bg-info-soft text-info',
+            badge: 'Sprint 6',
+            badgeClass: 'bg-info-soft text-info',
         },
     ],
     voluntario: [
@@ -611,6 +625,24 @@ const Dashboard = () => {
         }
     }, [rolFiltro, rolesActivos]);
 
+    // Conteo real de donaciones según rol (el backend filtra: solo Admin ve total global; Donante solo ve las suyas)
+    const [totalDonacionesVisibles, setTotalDonacionesVisibles] = useState<number | null>(null);
+
+    useEffect(() => {
+        let activo = true;
+        donacionApi
+            .listar({ page: 1, limit: 1 })
+            .then((r) => {
+                if (activo) setTotalDonacionesVisibles(r.total);
+            })
+            .catch(() => {
+                if (activo) setTotalDonacionesVisibles(0);
+            });
+        return () => {
+            activo = false;
+        };
+    }, [usuario?.id_usuario, esAdmin]);
+
     // KPIs unificados sin duplicados (máximo 4 tarjetas arriba)
     const kpisUnificados = useMemo<Kpi[]>(() => {
         const vistos = new Set<string>();
@@ -620,13 +652,23 @@ const Dashboard = () => {
                 const claveNormalizada = kpi.clave === 'voluntariados' ? 'convocatorias' : kpi.clave;
                 if (!vistos.has(claveNormalizada)) {
                     vistos.add(claveNormalizada);
-                    resultado.push(kpi);
+                    if (kpi.clave === 'donaciones') {
+                        resultado.push({
+                            ...kpi,
+                            etiqueta: esAdmin ? 'Donaciones totales' : 'Mis donaciones',
+                            valor: totalDonacionesVisibles === null ? '…' : String(totalDonacionesVisibles),
+                            detalle: esAdmin ? 'Total registrado en plataforma' : 'Tus aportes personales',
+                            delta: esAdmin ? 'Global' : 'Solo tus datos',
+                        });
+                    } else {
+                        resultado.push(kpi);
+                    }
                 }
                 if (resultado.length >= 4) return resultado;
             }
         }
         return resultado;
-    }, [rolesActivos]);
+    }, [rolesActivos, esAdmin, totalDonacionesVisibles]);
 
     // Módulos unificados y deduplicados por clave
     const modulosVisibles = useMemo<Modulo[]>(() => {
@@ -656,6 +698,7 @@ const Dashboard = () => {
     const [dirBenefPostulacion, setDirBenefPostulacion] = useState<string>('');
     const [necesidadBenefPostulacion, setNecesidadBenefPostulacion] = useState<string>('');
     const [descBenefPostulacion, setDescBenefPostulacion] = useState<string>('');
+    const [documentosBenefPostulacion, setDocumentosBenefPostulacion] = useState<File[]>([]);
     const [enviandoPostulacion, setEnviandoPostulacion] = useState<boolean>(false);
 
     // Bandeja de solicitudes: voluntarios para Coordinación, beneficiarios para Admin.
@@ -666,6 +709,9 @@ const Dashboard = () => {
     const [procesandoId, setProcesandoId] = useState<number | null>(null);
     const [rechazo, setRechazo] = useState<{ tipo: 'voluntario' | 'beneficiario'; id: number } | null>(null);
     const [motivoRechazo, setMotivoRechazo] = useState('');
+    const [correccion, setCorreccion] = useState<{ id: number } | null>(null);
+    const [motivoCorreccion, setMotivoCorreccion] = useState('');
+    const [busquedaBeneficiarios, setBusquedaBeneficiarios] = useState('');
 
     const cargarSolicitudes = async () => {
         if (!puedeAprobar) return;
@@ -709,7 +755,7 @@ const Dashboard = () => {
         }
     };
 
-    const handleRevisarBeneficiario = async (id: number, nuevoEstado: 'Verificado' | 'Rechazado') => {
+    const handleRevisarBeneficiario = async (id: number, nuevoEstado: 'Verificado' | 'Rechazado' | 'Corregir') => {
         if (nuevoEstado === 'Rechazado') {
             setMotivoRechazo('');
             setRechazo({ tipo: 'beneficiario', id });
@@ -746,6 +792,25 @@ const Dashboard = () => {
         }
     };
 
+    const confirmarCorreccion = async () => {
+        if (!correccion || !motivoCorreccion.trim()) return;
+        setProcesandoId(correccion.id);
+        try {
+            await usuarioApi.revisarSolicitudBeneficiario(correccion.id, {
+                estado: 'Corregir',
+                motivo_rechazo: motivoCorreccion.trim(),
+            });
+            void exito('', 'Se solicitó la corrección al beneficiario.');
+            setCorreccion(null);
+            setMotivoCorreccion('');
+            await cargarSolicitudes();
+        } catch (err: any) {
+            void error('', err.response?.data?.error || 'Error al solicitar corrección');
+        } finally {
+            setProcesandoId(null);
+        }
+    };
+
     const handlePostularVoluntario = async (e: React.FormEvent) => {
         e.preventDefault();
         setEnviandoPostulacion(true);
@@ -772,6 +837,10 @@ const Dashboard = () => {
             void error('', 'Completá los campos obligatorios (CI/NIT, dirección y necesidad)');
             return;
         }
+        if (!documentosBenefPostulacion.length) {
+            void error('', 'Adjunta al menos un documento de respaldo');
+            return;
+        }
         setEnviandoPostulacion(true);
         try {
             await usuarioApi.postularBeneficiario({
@@ -780,7 +849,7 @@ const Dashboard = () => {
                 direccion: dirBenefPostulacion,
                 necesidad: necesidadBenefPostulacion,
                 descripcion: descBenefPostulacion || undefined,
-            });
+            }, documentosBenefPostulacion);
             await refreshSession();
             void exito('', '¡Tu solicitud como beneficiario ha sido enviada! El administrador la verificará.');
             setModalBeneficiarioAbierto(false);
@@ -796,7 +865,14 @@ const Dashboard = () => {
     };
 
     const solicitudesVolFiltradas = solicitudesVol.filter(s => filtroEstadoSol === 'todos' || s.estado === filtroEstadoSol);
-    const solicitudesBenFiltradas = solicitudesBen.filter(s => filtroEstadoSol === 'todos' || s.estado === filtroEstadoSol);
+    const solicitudesBenFiltradas = solicitudesBen.filter(s => {
+        const coincideEstado = filtroEstadoSol === 'todos' || s.estado === filtroEstadoSol;
+        const texto = busquedaBeneficiarios.trim().toLowerCase();
+        const coincideTexto = !texto || `${s.nombre} ${s.apellido} ${s.correo} ${s.documento} ${s.necesidad}`.toLowerCase().includes(texto);
+        return coincideEstado && coincideTexto;
+    });
+    const beneficiariosPendientes = solicitudesBen.filter(s => s.estado === 'Pendiente' || s.estado === 'Corregir');
+    const beneficiariosConfirmados = solicitudesBen.filter(s => s.estado === 'Verificado');
 
     return (
         <div className="pb-10">
@@ -956,7 +1032,7 @@ const Dashboard = () => {
                 )}
 
                 {/* 4. POSTULACIONES ACCESIBLES PARA CUALQUIER CUENTA AUTENTICADA */}
-                {!esAdmin && (puedeSolicitarVoluntario || puedeSolicitarBeneficiario || !usuario?.es_donante || estadoVol === 'Pendiente' || estadoBen === 'Pendiente') && (
+                {!esAdmin && (puedeSolicitarVoluntario || puedeSolicitarBeneficiario || !usuario?.es_donante || estadoVol === 'Pendiente' || estadoBen === 'Pendiente' || estadoBen === 'Corregir') && (
                     <section className="anim-rise rounded-3xl border border-border bg-surface-elevated p-5 shadow-soft sm:p-6">
                         <div className="flex flex-col justify-between gap-5 lg:flex-row lg:items-center">
                             <div>
@@ -968,7 +1044,7 @@ const Dashboard = () => {
                                         ? 'Como voluntario, podés solicitar ser beneficiario o realizar una donación.'
                                         : 'Enviá una solicitud y el equipo correspondiente la revisará.'}
                                 </p>
-                                {(estadoVol === 'Pendiente' || estadoBen === 'Pendiente') && (
+                                {(estadoVol === 'Pendiente' || estadoBen === 'Pendiente' || estadoBen === 'Corregir') && (
                                     <div className="mt-3 flex flex-wrap gap-2">
                                         {estadoVol === 'Pendiente' && (
                                             <span className="inline-flex items-center gap-1.5 rounded-full bg-warning-soft px-3 py-1 text-xs font-semibold text-warning">
@@ -980,6 +1056,12 @@ const Dashboard = () => {
                                             <span className="inline-flex items-center gap-1.5 rounded-full bg-warning-soft px-3 py-1 text-xs font-semibold text-warning">
                                                 <span className="h-1.5 w-1.5 rounded-full bg-warning" />
                                                 Solicitud de beneficiario en revisión
+                                            </span>
+                                        )}
+                                        {estadoBen === 'Corregir' && (
+                                            <span className="inline-flex items-center gap-1.5 rounded-full bg-warning-soft px-3 py-1 text-xs font-semibold text-warning">
+                                                <span className="h-1.5 w-1.5 rounded-full bg-warning" />
+                                                Solicitud de beneficiario requiere correcciones
                                             </span>
                                         )}
                                     </div>
@@ -1016,7 +1098,7 @@ const Dashboard = () => {
                                         <svg className="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor">
                                             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
                                         </svg>
-                                        Solicitar ser beneficiario
+                                        {estadoBen === 'Corregir' ? 'Corregir y reenviar solicitud' : 'Solicitar ser beneficiario'}
                                     </button>
                                 )}
                             </div>
@@ -1039,6 +1121,16 @@ const Dashboard = () => {
                                 </p>
                             </div>
                             <div className="flex flex-wrap gap-2">
+                                {esAdmin && (
+                                    <input
+                                        type="search"
+                                        value={busquedaBeneficiarios}
+                                        onChange={e => setBusquedaBeneficiarios(e.target.value)}
+                                        placeholder="Buscar nombre, documento o correo"
+                                        aria-label="Buscar solicitudes de beneficiarios"
+                                        className="w-full rounded-xl border border-border bg-surface px-3 py-2 text-xs text-text sm:w-72"
+                                    />
+                                )}
                                 <select
                                     aria-label="Filtrar solicitudes por estado"
                                     value={filtroEstadoSol}
@@ -1046,8 +1138,9 @@ const Dashboard = () => {
                                     className="rounded-xl border border-border bg-surface px-3 py-2 text-xs font-semibold text-text"
                                 >
                                     <option value="todos">Todos los estados</option>
-                                    <option value="Pendiente">Pendientes</option>
-                                    <option value={esAdmin ? 'Verificado' : 'Aprobado'}>{esAdmin ? 'Verificadas' : 'Aprobadas'}</option>
+                                    <option value="Pendiente">Pendientes de verificación</option>
+                                    {esAdmin && <option value="Corregir">Requieren corrección</option>}
+                                    <option value={esAdmin ? 'Verificado' : 'Aprobado'}>{esAdmin ? 'Beneficiarios confirmados' : 'Aprobadas'}</option>
                                     <option value="Rechazado">Rechazadas</option>
                                 </select>
                             </div>
@@ -1112,6 +1205,33 @@ const Dashboard = () => {
                                                 <p className="mt-2 text-xs text-text-muted">Documento: {s.documento} · Necesidad: {s.necesidad}</p>
                                                 <p className="text-xs text-text-muted">Dirección: {s.direccion}</p>
                                                 {s.descripcion && <p className="mt-1 text-xs text-text-subtle">{s.descripcion}</p>}
+                                                {s.documentos && s.documentos.length > 0 && (
+                                                    <div className="mt-3 space-y-1">
+                                                        <p className="text-[10px] font-bold uppercase tracking-wide text-text-muted">Documentos adjuntos</p>
+                                                        {s.documentos.map((doc) => (
+                                                            <button
+                                                                key={doc.id_documento}
+                                                                type="button"
+                                                                onClick={async () => {
+                                                                    try {
+                                                                        const blob = await usuarioApi.descargarDocumentoBeneficiario(doc.id_documento);
+                                                                        const url = URL.createObjectURL(blob);
+                                                                        window.open(url, '_blank', 'noopener,noreferrer');
+                                                                        window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+                                                                    } catch (err: any) {
+                                                                        void error('', err.response?.data?.error || 'No se pudo abrir el documento');
+                                                                    }
+                                                                }}
+                                                                className="mr-2 rounded-lg border border-border px-2 py-1 text-xs text-primary hover:bg-primary-soft"
+                                                            >
+                                                                {doc.nombre}
+                                                            </button>
+                                                        ))}
+                                                    </div>
+                                                )}
+                                                {s.motivo_rechazo && (
+                                                    <p className="mt-2 rounded-lg border border-warning/30 bg-warning-soft px-3 py-2 text-xs text-text"><strong>Motivo:</strong> {s.motivo_rechazo}</p>
+                                                )}
                                             </div>
                                             <span className="rounded-full bg-warning-soft px-2.5 py-1 text-[10px] font-bold text-warning">
                                                 {s.estado}
@@ -1133,6 +1253,13 @@ const Dashboard = () => {
                                                 >
                                                     Verificar
                                                 </button>
+                                                <button
+                                                    disabled={procesandoId === s.id_usuario}
+                                                    onClick={() => void handleRevisarBeneficiario(s.id_usuario, 'Corregir')}
+                                                    className="rounded-lg border border-warning/40 px-3 py-2 text-xs font-bold text-warning disabled:opacity-50"
+                                                >
+                                                    Corregir
+                                                </button>
                                             </div>
                                         )}
                                     </article>
@@ -1142,6 +1269,24 @@ const Dashboard = () => {
                                     && <p className="py-8 text-center text-sm text-text-muted lg:col-span-2">No hay solicitudes para mostrar.</p>}
                             </div>
                         )}
+                    </section>
+                )}
+
+                {/* RESUMEN DE SOLICITUDES ADMINISTRATIVAS */}
+                {esAdmin && (
+                    <section className="anim-rise rounded-3xl border border-border bg-surface-elevated p-5 shadow-soft sm:p-6">
+                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                            <button type="button" onClick={() => setFiltroEstadoSol('Pendiente')} className="rounded-2xl border border-warning/30 bg-warning-soft p-5 text-left shadow-soft">
+                                <p className="text-[10px] font-bold uppercase tracking-wide text-warning">Verificación pendiente</p>
+                                <p className="mt-2 text-3xl font-extrabold text-text">{beneficiariosPendientes.length}</p>
+                                <p className="mt-1 text-xs text-text-muted">Solicitudes que todavía requieren revisión</p>
+                            </button>
+                            <button type="button" onClick={() => setFiltroEstadoSol('Verificado')} className="rounded-2xl border border-success/30 bg-success-soft p-5 text-left shadow-soft">
+                                <p className="text-[10px] font-bold uppercase tracking-wide text-success">Beneficiarios confirmados</p>
+                                <p className="mt-2 text-3xl font-extrabold text-text">{beneficiariosConfirmados.length}</p>
+                                <p className="mt-1 text-xs text-text-muted">Beneficiarios con verificación aprobada</p>
+                            </button>
+                        </div>
                     </section>
                 )}
 
@@ -1247,7 +1392,6 @@ const Dashboard = () => {
                     >
                         <form
                             onSubmit={e => void handlePostularBeneficiario(e)}
-                            role="dialog"
                             aria-modal="true"
                             aria-labelledby="modal-beneficiario-titulo"
                             className="my-auto w-full max-w-lg space-y-4 rounded-2xl border border-border bg-surface-elevated p-5 shadow-deep sm:p-6"
@@ -1308,6 +1452,18 @@ const Dashboard = () => {
                                     className="mt-1.5 w-full resize-y rounded-xl border border-border bg-surface px-3 py-2.5 text-sm"
                                 />
                             </label>
+                            <label className="block text-sm font-semibold text-text">
+                                Documentos de respaldo *
+                                <input
+                                    type="file"
+                                    required
+                                    multiple
+                                    accept="application/pdf,image/jpeg,image/png,image/webp,.pdf,.jpg,.jpeg,.png,.webp"
+                                    onChange={e => setDocumentosBenefPostulacion(Array.from(e.target.files || []).slice(0, 5))}
+                                    className="mt-1.5 w-full rounded-xl border border-border bg-surface px-3 py-2 text-sm"
+                                />
+                                <span className="mt-1 block text-xs font-normal text-text-muted">Hasta 5 archivos PDF, JPG, PNG o WebP; máximo 10 MB por archivo.</span>
+                            </label>
                             <div className="flex justify-end gap-2">
                                 <button
                                     type="button"
@@ -1343,6 +1499,24 @@ const Dashboard = () => {
                     cargando={procesandoId === rechazo?.id}
                     onConfirm={() => void confirmarRechazo()}
                     onCancel={() => { setRechazo(null); setMotivoRechazo(''); }}
+                />
+
+                <ConfirmModal
+                    isOpen={Boolean(correccion)}
+                    titulo="Solicitar corrección"
+                    mensaje="Indica qué debe corregir el beneficiario antes de continuar con la revisión."
+                    campoTexto={{
+                        etiqueta: 'Correcciones requeridas',
+                        valor: motivoCorreccion,
+                        onChange: setMotivoCorreccion,
+                        placeholder: 'Ej.: adjunta una foto legible del CI y actualiza la dirección…',
+                        requerido: true,
+                    }}
+                    textoConfirmar="Solicitar corrección"
+                    variante="info"
+                    cargando={procesandoId === correccion?.id}
+                    onConfirm={() => void confirmarCorreccion()}
+                    onCancel={() => { setCorreccion(null); setMotivoCorreccion(''); }}
                 />
             </div>
         </div>

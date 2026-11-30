@@ -64,7 +64,8 @@ export default function SolicitudesTab({
   const [resolucion, setResolucion] = useState('Pendiente'),
     [observaciones, setObservaciones] = useState(''),
     [revisada, setRevisada] = useState(false),
-    [evaluada, setEvaluada] = useState(false);
+    [evaluada, setEvaluada] = useState(false),
+    [esCampana, setEsCampana] = useState(false);
   const toast = useToast();
   function limpiar() {
     setError('');
@@ -134,8 +135,12 @@ export default function SolicitudesTab({
       const s = await ayudaApi.evaluar(seleccion.id_solicitud, {
         estado: resolucion,
         observaciones,
+        documentos: Object.fromEntries(
+          (seleccion.adjuntos ?? []).map((a) => [a.id_adjunto, a.revision]),
+        ),
         revisada,
         evaluada,
+        es_campana: esCampana,
         version: seleccion.version,
       });
       setSeleccion(s);
@@ -375,6 +380,31 @@ export default function SolicitudesTab({
                         {(a.bytes / 1024).toFixed(0)} KB
                       </span>
                     </span>
+                    {admin && seleccion.estado === 'Pendiente' ? (
+                      <select
+                        aria-label={'Revisión de ' + a.nombre}
+                        value={a.revision}
+                        className={claseInput}
+                        onChange={(e) =>
+                          setSeleccion({
+                            ...seleccion,
+                            adjuntos: seleccion.adjuntos?.map((doc) =>
+                              doc.id_adjunto === a.id_adjunto
+                                ? { ...doc, revision: e.target.value }
+                                : doc,
+                            ),
+                          })
+                        }
+                      >
+                        {['Pendiente', 'Aceptado', 'Corregir', 'Rechazado'].map(
+                          (r) => (
+                            <option key={r}>{r}</option>
+                          ),
+                        )}
+                      </select>
+                    ) : (
+                      <span>{a.revision}</span>
+                    )}
                     <button
                       className={btnSecundario}
                       onClick={() =>
@@ -477,6 +507,14 @@ export default function SolicitudesTab({
                 onSubmit={evaluar}
                 className="space-y-5 border-t border-border pt-5"
               >
+                <label className="flex items-center gap-3 rounded-xl border border-campana/30 bg-campana-soft p-4 text-sm font-semibold text-text">
+                  <input
+                    type="checkbox"
+                    checked={esCampana}
+                    onChange={(e) => setEsCampana(e.target.checked)}
+                  />
+                  Es campaña: valorar situación sin documentación obligatoria
+                </label>
                 <div className="grid gap-3 sm:grid-cols-2">
                   <label className="flex items-center gap-3 rounded-xl border border-border bg-surface p-4 text-sm font-semibold text-text">
                     <input
@@ -568,7 +606,7 @@ export default function SolicitudesTab({
                   className={btnPrimario}
                   onClick={() => onAsignar(seleccion)}
                 >
-                  Asociar campaña
+                  Asignar ayuda a una actividad
                 </button>
               </div>
             )}

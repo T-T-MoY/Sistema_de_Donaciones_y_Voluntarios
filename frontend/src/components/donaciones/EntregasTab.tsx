@@ -46,7 +46,7 @@ const EntregasTab = () => {
 
   const abrir = (item: EntregaPendienteItem) => {
     setSeleccionada(item);
-    setCantidad(String(Math.min(item.cantidad_pendiente, item.cantidad_disponible)));
+    setCantidad(String(Math.min(item.cantidad_pendiente - item.cantidad_reservada, item.cantidad_disponible)));
     setLugar('');
     setObservaciones('');
     setErrorFormulario('');
@@ -66,7 +66,7 @@ const EntregasTab = () => {
       setErrorFormulario('Ingresa una cantidad mayor que cero.');
       return;
     }
-    if (valor > seleccionada.cantidad_pendiente) {
+    if (valor > seleccionada.cantidad_pendiente - seleccionada.cantidad_reservada) {
       setErrorFormulario('La cantidad supera el saldo pendiente de la asignación.');
       return;
     }
@@ -142,7 +142,7 @@ const EntregasTab = () => {
         )}
         <div className="grid gap-4 md:grid-cols-2">
           {pendientes.map(item => {
-            const maximo = Math.min(item.cantidad_pendiente, item.cantidad_disponible);
+            const maximo = Math.min(item.cantidad_pendiente - item.cantidad_reservada, item.cantidad_disponible);
             return (
               <article key={item.id_asignacion} className="rounded-2xl border border-border bg-surface p-5">
                 <div className="flex items-start justify-between gap-3">
@@ -168,8 +168,9 @@ const EntregasTab = () => {
                   </div>
                 </div>
                 <p className="mt-3 text-xs text-text-muted">Existencia actual: {item.cantidad_disponible} {item.unidad}</p>
+                {item.cantidad_reservada > 0 && <p className="mt-2 text-sm text-text-muted">Reservado en <a className="text-primary underline" href="/beneficios?seccion=entregas">Beneficios y Ayuda</a>: {item.cantidad_reservada} {item.unidad}</p>}
                 <button type="button" onClick={() => abrir(item)} disabled={maximo <= 0} className="press mt-4 w-full rounded-xl bg-primary px-4 py-3 text-sm font-bold text-on-primary disabled:cursor-not-allowed disabled:opacity-50">
-                  {maximo <= 0 ? 'Sin inventario disponible' : 'Registrar entrega'}
+                  {maximo <= 0 ? 'Sin saldo libre para entregar' : 'Registrar entrega'}
                 </button>
               </article>
             );
@@ -218,7 +219,7 @@ const EntregasTab = () => {
             </div>
             <div>
               <label className="mb-1 block text-sm font-semibold text-text" htmlFor="cantidad-entrega">Cantidad que se entrega</label>
-              <input id="cantidad-entrega" type="number" min="0.01" max={Math.min(seleccionada.cantidad_pendiente, seleccionada.cantidad_disponible)} step="0.01" value={cantidad} onChange={e => setCantidad(e.target.value)} required className="w-full rounded-xl border border-border bg-surface px-3 py-3 text-text" />
+              <input id="cantidad-entrega" type="number" min="0.01" max={Math.min(seleccionada.cantidad_pendiente - seleccionada.cantidad_reservada, seleccionada.cantidad_disponible)} step="0.01" value={cantidad} onChange={e => setCantidad(e.target.value)} required className="w-full rounded-xl border border-border bg-surface px-3 py-3 text-text" />
               <p className="mt-1 text-xs text-text-muted">Pendiente: {seleccionada.cantidad_pendiente} {seleccionada.unidad}. Disponible: {seleccionada.cantidad_disponible} {seleccionada.unidad}.</p>
             </div>
             <div>

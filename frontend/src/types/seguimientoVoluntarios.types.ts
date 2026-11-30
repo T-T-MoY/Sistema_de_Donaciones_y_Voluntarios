@@ -10,6 +10,8 @@ export type EstadoAsistencia =
   | 'No_Asistio'
   | 'Inscrito'
   | 'Confirmado'
+  | 'Pendiente'
+  | 'Rechazado'
   | 'Cancelado';
 
 export interface ParticipacionSeguimiento {
