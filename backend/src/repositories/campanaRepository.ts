@@ -2,6 +2,7 @@
 // ============================================================================
 // CAPA: Acceso a datos de Campañas y Actividades (PostgreSQL con pool).
 // ============================================================================
+import type { PoolClient } from 'pg';
 import { pool } from '../config/database';
 import type {
   Campana,
@@ -10,10 +11,136 @@ import type {
   Actividad,
   ActividadCrearDTO,
   ActividadActualizarDTO,
+  ActividadFoto,
   ParticipacionItem,
   ResultadoRevisionSolicitudActividad,
   RegistroAsistenciaDTO,
 } from '../models/campanaModel';
+import { AppError } from '../utils/AppError';
+
+// ============================================================================
+// Helpers de mapeo de actividades
+// ============================================================================
+
+const SELECT_ACTIVIDAD = `
+  a.id_actividad,
+  a.nombre,
+  a.descripcion,
+  to_char(a.fecha, 'YYYY-MM-DD') AS fecha,
+  to_char(a.hora_inicio, 'HH24:MI') AS hora_inicio,
+  to_char(a.hora_fin, 'HH24:MI') AS hora_fin,
+  a.lugar,
+  a.max_voluntarios,
+  a.tipo_actividad,
+  a.solicitud_ayuda_id,
+  a.id_donacion,
+  a.latitud,
+  a.longitud,
+  a.es_recoleccion,
+  a.estado,
+  a.creado_por_usuario_id,
+  (u.nombre || ' ' || u.apellido) AS creador_nombre,
+  to_char(a.fecha_creacion, 'YYYY-MM-DD"T"HH24:MI:SS') AS fecha_creacion,
+  to_char(a.fecha_actualizacion, 'YYYY-MM-DD"T"HH24:MI:SS') AS fecha_actualizacion,
+  COALESCE(p_count.inscritos, 0) AS voluntarios_inscritos,
+  GREATEST(a.max_voluntarios - COALESCE(p_count.inscritos, 0), 0) AS cupos_disponibles,
+  s.id_solicitud AS sa_id_solicitud,
+  ('SOL-' || lpad(s.id_solicitud::text, 6, '0')) AS sa_codigo,
+  s.estado AS sa_estado,
+  s.tipo_ayuda AS sa_tipo_ayuda,
+  s.prioridad AS sa_prioridad,
+  (bu.nombre || ' ' || bu.apellido) AS sa_beneficiario_nombre,
+  d.id_donacion AS don_id_donacion,
+  d.codigo AS don_codigo,
+  d.tipo_donacion AS don_tipo_donacion,
+  d.estado AS don_estado,
+  d.descripcion AS don_descripcion,
+  (du.nombre || ' ' || du.apellido) AS don_donante_nombre,
+  dr.direccion_recojo AS rec_direccion,
+  dr.estado_recojo AS rec_estado,
+  dr.descripcion_carga AS rec_descripcion_carga,
+  dr.tamano_carga AS rec_tamano_carga,
+  dr.latitud AS rec_latitud,
+  dr.longitud AS rec_longitud,
+  dr.voluntario_usuario_id AS rec_voluntario_id,
+  (vu.nombre || ' ' || vu.apellido) AS rec_voluntario_nombre,
+  (SELECT COUNT(*)::int FROM actividad_foto f WHERE f.id_actividad = a.id_actividad) AS total_fotos
+`;
+
+const JOINS_ACTIVIDAD = `
+  JOIN usuario u ON u.id_usuario = a.creado_por_usuario_id
+  LEFT JOIN LATERAL (
+    SELECT COUNT(p.id_participacion) AS inscritos
+    FROM participa p
+    WHERE p.id_actividad = a.id_actividad
+      AND p.estado IN ('Inscrito', 'Confirmado', 'Asistio', 'No_Asistio')
+  ) p_count ON TRUE
+  LEFT JOIN solicitud_ayuda s ON s.id_solicitud = a.solicitud_ayuda_id
+  LEFT JOIN usuario bu ON bu.id_usuario = s.beneficiario_usuario_id
+  LEFT JOIN donacion d ON d.id_donacion = a.id_donacion
+  LEFT JOIN donante don ON don.id_usuario = d.donante_usuario_id
+  LEFT JOIN usuario du ON du.id_usuario = don.id_usuario
+  LEFT JOIN donacion_recojo dr ON dr.id_donacion = a.id_donacion
+  LEFT JOIN usuario vu ON vu.id_usuario = dr.voluntario_usuario_id
+`;
+
+const mapearActividad = (r: any): Actividad => ({
+  id_actividad: Number(r.id_actividad),
+  nombre: r.nombre,
+  descripcion: r.descripcion,
+  fecha: r.fecha,
+  hora_inicio: r.hora_inicio,
+  hora_fin: r.hora_fin,
+  lugar: r.lugar,
+  max_voluntarios: Number(r.max_voluntarios),
+  tipo_actividad: r.tipo_actividad,
+  solicitud_ayuda_id: r.solicitud_ayuda_id === null ? null : Number(r.solicitud_ayuda_id),
+  id_donacion: r.id_donacion === null ? null : Number(r.id_donacion),
+  latitud: r.latitud === null || r.latitud === undefined ? null : Number(r.latitud),
+  longitud: r.longitud === null || r.longitud === undefined ? null : Number(r.longitud),
+  es_recoleccion: Boolean(r.es_recoleccion),
+  estado: r.estado,
+  creado_por_usuario_id: Number(r.creado_por_usuario_id),
+  creador_nombre: r.creador_nombre,
+  fecha_creacion: r.fecha_creacion,
+  fecha_actualizacion: r.fecha_actualizacion,
+  voluntarios_inscritos: Number(r.voluntarios_inscritos || 0),
+  cupos_disponibles: Number(r.cupos_disponibles || 0),
+  total_fotos: Number(r.total_fotos || 0),
+  solicitud_ayuda: r.sa_id_solicitud
+    ? {
+        id_solicitud: Number(r.sa_id_solicitud),
+        codigo: r.sa_codigo,
+        estado: r.sa_estado,
+        tipo_ayuda: r.sa_tipo_ayuda,
+        prioridad: r.sa_prioridad,
+        beneficiario_nombre: r.sa_beneficiario_nombre,
+      }
+    : null,
+  donacion: r.don_id_donacion
+    ? {
+        id_donacion: Number(r.don_id_donacion),
+        codigo: r.don_codigo,
+        tipo_donacion: r.don_tipo_donacion,
+        estado: r.don_estado,
+        descripcion: r.don_descripcion,
+        donante_nombre: r.don_donante_nombre,
+        recojo: r.rec_direccion
+          ? {
+              direccion_recojo: r.rec_direccion,
+              estado_recojo: r.rec_estado,
+              descripcion_carga: r.rec_descripcion_carga,
+              tamano_carga: r.rec_tamano_carga,
+              latitud: r.rec_latitud === null ? null : Number(r.rec_latitud),
+              longitud: r.rec_longitud === null ? null : Number(r.rec_longitud),
+              voluntario_usuario_id:
+                r.rec_voluntario_id === null ? null : Number(r.rec_voluntario_id),
+              voluntario_nombre: r.rec_voluntario_nombre,
+            }
+          : null,
+      }
+    : null,
+});
 
 export const campanaRepository = {
   // ==========================================================================
@@ -22,7 +149,7 @@ export const campanaRepository = {
 
   async listar(filtros: { estado?: string; q?: string } = {}): Promise<Campana[]> {
     let query = `
-      SELECT 
+      SELECT
         c.id_campana,
         c.nombre,
         c.descripcion,
@@ -42,7 +169,7 @@ export const campanaRepository = {
       FROM campana c
       JOIN usuario u ON u.id_usuario = c.id_administrador
       LEFT JOIN LATERAL (
-        SELECT 
+        SELECT
           COUNT(d.id_donacion) AS total_donaciones,
           COALESCE(SUM(CASE WHEN d.tipo_donacion = 'ECONOMICO' THEN de.monto ELSE d.cantidad_recibida END), 0) AS total_recaudado
         FROM donacion d
@@ -60,8 +187,8 @@ export const campanaRepository = {
         FROM actividad_campana ac2
         JOIN actividad a2 ON a2.id_actividad = ac2.id_actividad
         JOIN participa p ON p.id_actividad = ac2.id_actividad
-        WHERE ac2.id_campana = c.id_campana 
-          AND a2.estado <> 'Cancelada' 
+        WHERE ac2.id_campana = c.id_campana
+          AND a2.estado <> 'Cancelada'
           AND p.estado IN ('Inscrito', 'Confirmado', 'Asistio', 'No_Asistio')
       ) vol ON TRUE
       WHERE 1=1
@@ -96,7 +223,7 @@ export const campanaRepository = {
 
   async obtenerPorId(idCampana: number): Promise<Campana | null> {
     const query = `
-      SELECT 
+      SELECT
         c.id_campana,
         c.nombre,
         c.descripcion,
@@ -116,7 +243,7 @@ export const campanaRepository = {
       FROM campana c
       JOIN usuario u ON u.id_usuario = c.id_administrador
       LEFT JOIN LATERAL (
-        SELECT 
+        SELECT
           COUNT(d.id_donacion) AS total_donaciones,
           COALESCE(SUM(CASE WHEN d.tipo_donacion = 'ECONOMICO' THEN de.monto ELSE d.cantidad_recibida END), 0) AS total_recaudado
         FROM donacion d
@@ -134,8 +261,8 @@ export const campanaRepository = {
         FROM actividad_campana ac2
         JOIN actividad a2 ON a2.id_actividad = ac2.id_actividad
         JOIN participa p ON p.id_actividad = ac2.id_actividad
-        WHERE ac2.id_campana = c.id_campana 
-          AND a2.estado <> 'Cancelada' 
+        WHERE ac2.id_campana = c.id_campana
+          AND a2.estado <> 'Cancelada'
           AND p.estado IN ('Inscrito', 'Confirmado', 'Asistio', 'No_Asistio')
       ) vol ON TRUE
       WHERE c.id_campana = $1
@@ -236,36 +363,21 @@ export const campanaRepository = {
   // ==========================================================================
 
   async listarActividades(
-    filtros: { id_campana?: number; tipo?: string; estado?: string; usuario_id?: number; q?: string } = {}
+    filtros: {
+      id_campana?: number;
+      id_solicitud?: number;
+      tipo?: string;
+      estado?: string;
+      usuario_id?: number;
+      q?: string;
+      solo_recoleccion?: boolean;
+      sin_asociacion?: boolean;
+    } = {}
   ): Promise<Actividad[]> {
     let query = `
-      SELECT 
-        a.id_actividad,
-        a.nombre,
-        a.descripcion,
-        to_char(a.fecha, 'YYYY-MM-DD') AS fecha,
-        to_char(a.hora_inicio, 'HH24:MI') AS hora_inicio,
-        to_char(a.hora_fin, 'HH24:MI') AS hora_fin,
-        a.lugar,
-        a.max_voluntarios,
-        a.tipo_actividad,
-        a.solicitud_ayuda_id,
-        a.id_donacion,
-        a.estado,
-        a.creado_por_usuario_id,
-        (u.nombre || ' ' || u.apellido) AS creador_nombre,
-        to_char(a.fecha_creacion, 'YYYY-MM-DD"T"HH24:MI:SS') AS fecha_creacion,
-        to_char(a.fecha_actualizacion, 'YYYY-MM-DD"T"HH24:MI:SS') AS fecha_actualizacion,
-        COALESCE(p_count.inscritos, 0) AS voluntarios_inscritos,
-        GREATEST(a.max_voluntarios - COALESCE(p_count.inscritos, 0), 0) AS cupos_disponibles
+      SELECT ${SELECT_ACTIVIDAD}
       FROM actividad a
-      JOIN usuario u ON u.id_usuario = a.creado_por_usuario_id
-      LEFT JOIN LATERAL (
-        SELECT COUNT(p.id_participacion) AS inscritos
-        FROM participa p
-        WHERE p.id_actividad = a.id_actividad
-          AND p.estado IN ('Inscrito', 'Confirmado', 'Asistio', 'No_Asistio')
-      ) p_count ON TRUE
+      ${JOINS_ACTIVIDAD}
       WHERE 1=1
     `;
     const params: any[] = [];
@@ -273,6 +385,11 @@ export const campanaRepository = {
     if (filtros.id_campana) {
       params.push(filtros.id_campana);
       query += ` AND EXISTS (SELECT 1 FROM actividad_campana ac WHERE ac.id_actividad = a.id_actividad AND ac.id_campana = $${params.length})`;
+    }
+
+    if (filtros.id_solicitud) {
+      params.push(filtros.id_solicitud);
+      query += ` AND a.solicitud_ayuda_id = $${params.length}`;
     }
 
     if (filtros.tipo) {
@@ -288,6 +405,18 @@ export const campanaRepository = {
       query += ` AND a.estado <> 'Cancelada'`;
     }
 
+    if (filtros.solo_recoleccion) {
+      query += ` AND a.es_recoleccion = TRUE`;
+    }
+
+    if (filtros.sin_asociacion) {
+      query += ` AND a.solicitud_ayuda_id IS NULL
+                 AND NOT EXISTS (
+                   SELECT 1 FROM actividad_campana ac
+                    WHERE ac.id_actividad = a.id_actividad
+                 )`;
+    }
+
     if (filtros.q) {
       params.push(`%${filtros.q}%`);
       query += ` AND (a.nombre ILIKE $${params.length} OR a.descripcion ILIKE $${params.length} OR a.lugar ILIKE $${params.length})`;
@@ -296,23 +425,22 @@ export const campanaRepository = {
     query += ` ORDER BY a.fecha ASC, a.hora_inicio ASC`;
 
     const { rows } = await pool.query(query, params);
+    const actividades = rows.map(mapearActividad);
 
     // Adjuntar campañas asociadas y participación del usuario si corresponde
-    for (const act of rows) {
+    for (const act of actividades) {
       const campanasRes = await pool.query(
-        `SELECT c.id_campana, c.nombre, c.estado 
-         FROM actividad_campana ac 
-         JOIN campana c ON c.id_campana = ac.id_campana 
+        `SELECT c.id_campana, c.nombre, c.estado
+         FROM actividad_campana ac
+         JOIN campana c ON c.id_campana = ac.id_campana
          WHERE ac.id_actividad = $1`,
         [act.id_actividad]
       );
       act.campanas_asociadas = campanasRes.rows;
-      act.voluntarios_inscritos = Number(act.voluntarios_inscritos || 0);
-      act.cupos_disponibles = Number(act.cupos_disponibles || 0);
 
       if (filtros.usuario_id) {
         const miPartRes = await pool.query(
-          `SELECT 
+          `SELECT
              p.id_participacion, p.id_voluntario, p.id_actividad,
              to_char(p.fecha_inscripcion, 'YYYY-MM-DD"T"HH24:MI:SS') AS fecha_inscripcion,
              p.asistio, p.estado, p.observaciones, p.horas_acreditadas,
@@ -325,58 +453,33 @@ export const campanaRepository = {
       }
     }
 
-    return rows;
+    return actividades;
   },
 
   async obtenerActividadPorId(idActividad: number, usuarioId?: number): Promise<Actividad | null> {
     const query = `
-      SELECT 
-        a.id_actividad,
-        a.nombre,
-        a.descripcion,
-        to_char(a.fecha, 'YYYY-MM-DD') AS fecha,
-        to_char(a.hora_inicio, 'HH24:MI') AS hora_inicio,
-        to_char(a.hora_fin, 'HH24:MI') AS hora_fin,
-        a.lugar,
-        a.max_voluntarios,
-        a.tipo_actividad,
-        a.solicitud_ayuda_id,
-        a.id_donacion,
-        a.estado,
-        a.creado_por_usuario_id,
-        (u.nombre || ' ' || u.apellido) AS creador_nombre,
-        to_char(a.fecha_creacion, 'YYYY-MM-DD"T"HH24:MI:SS') AS fecha_creacion,
-        to_char(a.fecha_actualizacion, 'YYYY-MM-DD"T"HH24:MI:SS') AS fecha_actualizacion,
-        COALESCE(p_count.inscritos, 0) AS voluntarios_inscritos,
-        GREATEST(a.max_voluntarios - COALESCE(p_count.inscritos, 0), 0) AS cupos_disponibles
+      SELECT ${SELECT_ACTIVIDAD}
       FROM actividad a
-      JOIN usuario u ON u.id_usuario = a.creado_por_usuario_id
-      LEFT JOIN LATERAL (
-        SELECT COUNT(p.id_participacion) AS inscritos
-        FROM participa p
-        WHERE p.id_actividad = a.id_actividad
-          AND p.estado IN ('Inscrito', 'Confirmado', 'Asistio', 'No_Asistio')
-      ) p_count ON TRUE
+      ${JOINS_ACTIVIDAD}
       WHERE a.id_actividad = $1
     `;
     const { rows } = await pool.query(query, [idActividad]);
     if (rows.length === 0) return null;
-    const act = rows[0];
+    const act = mapearActividad(rows[0]);
 
     const campanasRes = await pool.query(
-      `SELECT c.id_campana, c.nombre, c.estado 
-       FROM actividad_campana ac 
-       JOIN campana c ON c.id_campana = ac.id_campana 
+      `SELECT c.id_campana, c.nombre, c.estado
+       FROM actividad_campana ac
+       JOIN campana c ON c.id_campana = ac.id_campana
        WHERE ac.id_actividad = $1`,
       [act.id_actividad]
     );
     act.campanas_asociadas = campanasRes.rows;
-    act.voluntarios_inscritos = Number(act.voluntarios_inscritos || 0);
-    act.cupos_disponibles = Number(act.cupos_disponibles || 0);
+    act.fotos = await this.listarFotosActividad(act.id_actividad);
 
     if (usuarioId) {
       const miPartRes = await pool.query(
-        `SELECT 
+        `SELECT
            p.id_participacion, p.id_voluntario, p.id_actividad,
            to_char(p.fecha_inscripcion, 'YYYY-MM-DD"T"HH24:MI:SS') AS fecha_inscripcion,
            p.asistio, p.estado, p.observaciones, p.horas_acreditadas,
@@ -391,39 +494,26 @@ export const campanaRepository = {
     return act;
   },
 
+  /**
+   * Tipo de actividad coherente con la asociación recibida. Solo se usa como
+   * valor por defecto; la capa de servicio valida la coherencia definitiva.
+   */
+  tipoActividadPorDefecto(data: {
+    id_campana?: number | null;
+    solicitud_ayuda_id?: number | null;
+    id_donacion?: number | null;
+  }): 'CAMPANA' | 'SOLICITUD_AYUDA' | 'INVENTARIO' | 'GENERAL' {
+    if (data.id_campana) return 'CAMPANA';
+    if (data.solicitud_ayuda_id) return 'SOLICITUD_AYUDA';
+    if (data.id_donacion) return 'INVENTARIO';
+    return 'GENERAL';
+  },
+
   async crearActividad(data: ActividadCrearDTO, creadorId: number): Promise<Actividad> {
     const client = await pool.connect();
     try {
       await client.query('BEGIN');
-      const query = `
-        INSERT INTO actividad (nombre, descripcion, fecha, hora_inicio, hora_fin, lugar, max_voluntarios, tipo_actividad, solicitud_ayuda_id, id_donacion, estado, creado_por_usuario_id)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, COALESCE($8, 'CAMPANA'), $9, $10, COALESCE($11, 'Planificada'), $12)
-        RETURNING id_actividad
-      `;
-      const values = [
-        data.nombre,
-        data.descripcion ?? null,
-        data.fecha,
-        data.hora_inicio,
-        data.hora_fin,
-        data.lugar,
-        data.max_voluntarios,
-        data.tipo_actividad ?? 'CAMPANA',
-        data.solicitud_ayuda_id ?? null,
-        data.id_donacion ?? null,
-        data.estado ?? 'Planificada',
-        creadorId,
-      ];
-      const { rows } = await client.query(query, values);
-      const idActividad = rows[0].id_actividad;
-
-      if (data.id_campana) {
-        await client.query(
-          `INSERT INTO actividad_campana (id_actividad, id_campana) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
-          [idActividad, data.id_campana]
-        );
-      }
-
+      const idActividad = await this.crearActividadEnTransaccion(client, data, creadorId);
       await client.query('COMMIT');
       return (await this.obtenerActividadPorId(idActividad))!;
     } catch (err) {
@@ -434,6 +524,55 @@ export const campanaRepository = {
     }
   },
 
+  /**
+   * Inserta una actividad dentro de una transacción ya abierta por otro
+   * módulo (p. ej. donaciones al registrar un recojo). Devuelve el id.
+   */
+  async crearActividadEnTransaccion(
+    client: PoolClient,
+    data: ActividadCrearDTO,
+    creadorId: number
+  ): Promise<number> {
+    const tipo = data.tipo_actividad ?? this.tipoActividadPorDefecto(data);
+    const query = `
+      INSERT INTO actividad (
+        nombre, descripcion, fecha, hora_inicio, hora_fin, lugar, max_voluntarios,
+        tipo_actividad, solicitud_ayuda_id, id_donacion, latitud, longitud,
+        es_recoleccion, estado, creado_por_usuario_id
+      )
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, COALESCE($14, 'Planificada'), $15)
+      RETURNING id_actividad
+    `;
+    const values = [
+      data.nombre,
+      data.descripcion ?? null,
+      data.fecha,
+      data.hora_inicio,
+      data.hora_fin,
+      data.lugar,
+      data.max_voluntarios,
+      tipo,
+      data.solicitud_ayuda_id ?? null,
+      data.id_donacion ?? null,
+      data.latitud ?? null,
+      data.longitud ?? null,
+      data.es_recoleccion === true,
+      data.estado ?? 'Planificada',
+      creadorId,
+    ];
+    const { rows } = await client.query(query, values);
+    const idActividad = Number(rows[0].id_actividad);
+
+    if (data.id_campana) {
+      await client.query(
+        `INSERT INTO actividad_campana (id_actividad, id_campana) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
+        [idActividad, data.id_campana]
+      );
+    }
+
+    return idActividad;
+  },
+
   async actualizarActividad(idActividad: number, data: ActividadActualizarDTO): Promise<Actividad | null> {
     const client = await pool.connect();
     try {
@@ -441,42 +580,25 @@ export const campanaRepository = {
       const updates: string[] = [];
       const values: any[] = [];
 
-      if (data.nombre !== undefined) {
-        values.push(data.nombre);
-        updates.push(`nombre = $${values.length}`);
-      }
-      if (data.descripcion !== undefined) {
-        values.push(data.descripcion);
-        updates.push(`descripcion = $${values.length}`);
-      }
-      if (data.fecha !== undefined) {
-        values.push(data.fecha);
-        updates.push(`fecha = $${values.length}`);
-      }
-      if (data.hora_inicio !== undefined) {
-        values.push(data.hora_inicio);
-        updates.push(`hora_inicio = $${values.length}`);
-      }
-      if (data.hora_fin !== undefined) {
-        values.push(data.hora_fin);
-        updates.push(`hora_fin = $${values.length}`);
-      }
-      if (data.lugar !== undefined) {
-        values.push(data.lugar);
-        updates.push(`lugar = $${values.length}`);
-      }
-      if (data.max_voluntarios !== undefined) {
-        values.push(data.max_voluntarios);
-        updates.push(`max_voluntarios = $${values.length}`);
-      }
-      if (data.tipo_actividad !== undefined) {
-        values.push(data.tipo_actividad);
-        updates.push(`tipo_actividad = $${values.length}`);
-      }
-      if (data.estado !== undefined) {
-        values.push(data.estado);
-        updates.push(`estado = $${values.length}`);
-      }
+      const asignar = (columna: string, valor: unknown) => {
+        values.push(valor);
+        updates.push(`${columna} = $${values.length}`);
+      };
+
+      if (data.nombre !== undefined) asignar('nombre', data.nombre);
+      if (data.descripcion !== undefined) asignar('descripcion', data.descripcion);
+      if (data.fecha !== undefined) asignar('fecha', data.fecha);
+      if (data.hora_inicio !== undefined) asignar('hora_inicio', data.hora_inicio);
+      if (data.hora_fin !== undefined) asignar('hora_fin', data.hora_fin);
+      if (data.lugar !== undefined) asignar('lugar', data.lugar);
+      if (data.max_voluntarios !== undefined) asignar('max_voluntarios', data.max_voluntarios);
+      if (data.tipo_actividad !== undefined) asignar('tipo_actividad', data.tipo_actividad);
+      if (data.estado !== undefined) asignar('estado', data.estado);
+      if (data.solicitud_ayuda_id !== undefined) asignar('solicitud_ayuda_id', data.solicitud_ayuda_id);
+      if (data.id_donacion !== undefined) asignar('id_donacion', data.id_donacion);
+      if (data.latitud !== undefined) asignar('latitud', data.latitud);
+      if (data.longitud !== undefined) asignar('longitud', data.longitud);
+      if (data.es_recoleccion !== undefined) asignar('es_recoleccion', data.es_recoleccion);
 
       if (updates.length > 0) {
         values.push(idActividad);
@@ -486,9 +608,14 @@ export const campanaRepository = {
         );
       }
 
-      if (data.id_campana !== undefined) {
+      // La relación con campaña es 1:N (una actividad puede pertenecer a una
+      // campaña). Se reemplaza cuando se envía id_campana o cuando el tipo
+      // deja de ser CAMPANA, evitando enlaces inconsistentes.
+      const dejaDeSerCampana =
+        data.tipo_actividad !== undefined && data.tipo_actividad !== 'CAMPANA';
+      if (data.id_campana !== undefined || dejaDeSerCampana) {
         await client.query(`DELETE FROM actividad_campana WHERE id_actividad = $1`, [idActividad]);
-        if (data.id_campana) {
+        if (data.id_campana && !dejaDeSerCampana) {
           await client.query(
             `INSERT INTO actividad_campana (id_actividad, id_campana) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
             [idActividad, data.id_campana]
@@ -518,14 +645,171 @@ export const campanaRepository = {
   },
 
   // ==========================================================================
+  // FOTOGRAFÍAS DE ACTIVIDADES
+  // ==========================================================================
+
+  async listarFotosActividad(idActividad: number): Promise<ActividadFoto[]> {
+    const { rows } = await pool.query(
+      `SELECT f.id_foto, f.id_actividad, f.nombre_original, f.mime_type,
+              f.tamanio_bytes,
+              to_char(f.fecha_subida, 'YYYY-MM-DD"T"HH24:MI:SS') AS fecha_subida,
+              (u.nombre || ' ' || u.apellido) AS subido_por_nombre
+         FROM actividad_foto f
+         JOIN usuario u ON u.id_usuario = f.subido_por_usuario_id
+        WHERE f.id_actividad = $1
+        ORDER BY f.fecha_subida ASC, f.id_foto ASC`,
+      [idActividad]
+    );
+    return rows.map((r) => ({
+      id_foto: Number(r.id_foto),
+      id_actividad: Number(r.id_actividad),
+      nombre_original: r.nombre_original,
+      mime_type: r.mime_type,
+      tamanio_bytes: Number(r.tamanio_bytes),
+      fecha_subida: r.fecha_subida,
+      subido_por_nombre: r.subido_por_nombre,
+    }));
+  },
+
+  async insertarFotoActividad(p: {
+    id_actividad: number;
+    nombre_original: string;
+    clave_almacenamiento: string;
+    mime_type: string;
+    tamanio_bytes: number;
+    usuario_id: number;
+  }): Promise<ActividadFoto> {
+    const { rows } = await pool.query(
+      `INSERT INTO actividad_foto
+         (id_actividad, nombre_original, clave_almacenamiento, mime_type,
+          tamanio_bytes, subido_por_usuario_id)
+       VALUES ($1, $2, $3, $4, $5, $6)
+       RETURNING id_foto, id_actividad, nombre_original, mime_type, tamanio_bytes,
+                 to_char(fecha_subida, 'YYYY-MM-DD"T"HH24:MI:SS') AS fecha_subida`,
+      [
+        p.id_actividad,
+        p.nombre_original,
+        p.clave_almacenamiento,
+        p.mime_type,
+        p.tamanio_bytes,
+        p.usuario_id,
+      ]
+    );
+    return {
+      ...rows[0],
+      id_foto: Number(rows[0].id_foto),
+      id_actividad: Number(rows[0].id_actividad),
+      tamanio_bytes: Number(rows[0].tamanio_bytes),
+    };
+  },
+
+  async obtenerFotoActividad(idActividad: number, idFoto: number) {
+    const { rows } = await pool.query(
+      `SELECT id_foto, id_actividad, nombre_original, clave_almacenamiento,
+              mime_type, tamanio_bytes
+         FROM actividad_foto
+        WHERE id_actividad = $1 AND id_foto = $2`,
+      [idActividad, idFoto]
+    );
+    return rows[0] ?? null;
+  },
+
+  async eliminarFotoActividad(idActividad: number, idFoto: number): Promise<boolean> {
+    const { rowCount } = await pool.query(
+      `DELETE FROM actividad_foto WHERE id_actividad = $1 AND id_foto = $2`,
+      [idActividad, idFoto]
+    );
+    return Boolean(rowCount && rowCount > 0);
+  },
+
+  // ==========================================================================
+  // INTEGRACIÓN CON CAMPAÑAS, SOLICITUDES Y DONACIONES
+  // ==========================================================================
+
+  async existeCampana(idCampana: number): Promise<boolean> {
+    const { rowCount } = await pool.query(`SELECT 1 FROM campana WHERE id_campana = $1`, [idCampana]);
+    return Boolean(rowCount && rowCount > 0);
+  },
+
+  async obtenerSolicitudResumen(idSolicitud: number) {
+    const { rows } = await pool.query(
+      `SELECT s.id_solicitud,
+              'SOL-' || lpad(s.id_solicitud::text, 6, '0') AS codigo,
+              s.estado, s.tipo_ayuda, s.prioridad,
+              (u.nombre || ' ' || u.apellido) AS beneficiario_nombre
+         FROM solicitud_ayuda s
+         JOIN usuario u ON u.id_usuario = s.beneficiario_usuario_id
+        WHERE s.id_solicitud = $1`,
+      [idSolicitud]
+    );
+    return rows[0] ?? null;
+  },
+
+  async obtenerDonacionRecojo(idDonacion: number) {
+    const { rows } = await pool.query(
+      `SELECT d.id_donacion, d.codigo, d.tipo_donacion, d.estado, d.descripcion,
+              (u.nombre || ' ' || u.apellido) AS donante_nombre,
+              r.direccion_recojo, r.latitud, r.longitud, r.descripcion_carga,
+              r.tamano_carga, r.estado_recojo, r.voluntario_usuario_id,
+              (v.nombre || ' ' || v.apellido) AS voluntario_nombre
+         FROM donacion d
+         LEFT JOIN donante don ON don.id_usuario = d.donante_usuario_id
+         LEFT JOIN usuario u ON u.id_usuario = don.id_usuario
+         LEFT JOIN donacion_recojo r ON r.id_donacion = d.id_donacion
+         LEFT JOIN usuario v ON v.id_usuario = r.voluntario_usuario_id
+        WHERE d.id_donacion = $1`,
+      [idDonacion]
+    );
+    return rows[0] ?? null;
+  },
+
+  /** Sincroniza el voluntario asignado al recojo con la actividad de recolección. */
+  async sincronizarVoluntarioRecojo(idDonacion: number, idVoluntario: number | null): Promise<void> {
+    await pool.query(
+      `UPDATE donacion_recojo SET voluntario_usuario_id = $2 WHERE id_donacion = $1`,
+      [idDonacion, idVoluntario]
+    );
+  },
+
+  /** Deriva el estado de la actividad de recolección desde el estado del recojo. */
+  async actualizarEstadoActividadPorDonacion(idDonacion: number, estadoRecojo: string): Promise<void> {
+    const mapa: Record<string, string> = {
+      PENDIENTE: 'Planificada',
+      EN_CAMINO: 'En_Curso',
+      RECOGIDA: 'En_Curso',
+      ENTREGADA_ALMACEN: 'Finalizada',
+    };
+    const estado = mapa[estadoRecojo];
+    if (!estado) return;
+    await pool.query(
+      `UPDATE actividad
+          SET estado = $2,
+              fecha_actualizacion = (CURRENT_TIMESTAMP AT TIME ZONE 'America/La_Paz')
+        WHERE id_donacion = $1
+          AND es_recoleccion = TRUE
+          AND estado <> 'Cancelada'`,
+      [idDonacion, estado]
+    );
+  },
+
+  // ==========================================================================
   // PARTICIPACIONES (VOLUNTARIADO)
   // ==========================================================================
 
   async inscribirVoluntario(idActividad: number, idUsuario: number, observaciones?: string): Promise<ParticipacionItem> {
+    // Validación: voluntario bloqueado no puede inscribirse
+    const volBloqueado = await pool.query(
+      `SELECT bloqueado, tipo_bloqueo, motivo_bloqueo FROM voluntario WHERE id_usuario = $1`,
+      [idUsuario]
+    );
+    if (volBloqueado.rows.length > 0 && volBloqueado.rows[0].bloqueado) {
+      throw new AppError(`No se puede inscribir a un voluntario bloqueado (${volBloqueado.rows[0].tipo_bloqueo}: ${volBloqueado.rows[0].motivo_bloqueo})`, 403);
+    }
+
     const query = `
-      INSERT INTO participa (id_voluntario, id_actividad, estado, observaciones)
-      VALUES ($1, $2, 'Pendiente', $3)
-      ON CONFLICT (id_voluntario, id_actividad) 
+      INSERT INTO participa (id_voluntario, id_actividad, estado, calificacion, observaciones)
+      VALUES ($1, $2, 'Pendiente', NULL, $3)
+      ON CONFLICT (id_voluntario, id_actividad)
       DO UPDATE SET
         estado = CASE
           WHEN participa.estado IN ('Cancelado', 'Rechazado') THEN 'Pendiente'
@@ -572,6 +856,7 @@ export const campanaRepository = {
         p.estado,
         p.observaciones,
         p.horas_acreditadas,
+        p.calificacion,
         to_char(p.fecha_asistencia, 'YYYY-MM-DD"T"HH24:MI:SS') AS fecha_asistencia,
         p.marcado_por_usuario_id
       FROM participa p
@@ -665,7 +950,7 @@ export const campanaRepository = {
 
   async obtenerParticipacionPorId(idParticipacion: number): Promise<ParticipacionItem | null> {
     const query = `
-      SELECT 
+      SELECT
         p.id_participacion,
         p.id_voluntario,
         (u.nombre || ' ' || u.apellido) AS voluntario_nombre,
@@ -680,6 +965,7 @@ export const campanaRepository = {
         p.estado,
         p.observaciones,
         p.horas_acreditadas,
+        p.calificacion,
         to_char(p.fecha_asistencia, 'YYYY-MM-DD"T"HH24:MI:SS') AS fecha_asistencia,
         p.marcado_por_usuario_id
       FROM participa p
@@ -693,7 +979,7 @@ export const campanaRepository = {
 
   async listarVoluntariosPorActividad(idActividad: number): Promise<ParticipacionItem[]> {
     const query = `
-      SELECT 
+      SELECT
         p.id_participacion,
         p.id_voluntario,
         (u.nombre || ' ' || u.apellido) AS voluntario_nombre,
@@ -705,6 +991,7 @@ export const campanaRepository = {
         p.estado,
         p.observaciones,
         p.horas_acreditadas,
+        p.calificacion,
         to_char(p.fecha_asistencia, 'YYYY-MM-DD"T"HH24:MI:SS') AS fecha_asistencia,
         p.marcado_por_usuario_id
       FROM participa p
@@ -719,7 +1006,7 @@ export const campanaRepository = {
 
   async listarActividadesPorVoluntario(idUsuario: number): Promise<ParticipacionItem[]> {
     const query = `
-      SELECT 
+      SELECT
         p.id_participacion,
         p.id_voluntario,
         (u.nombre || ' ' || u.apellido) AS voluntario_nombre,
@@ -734,6 +1021,7 @@ export const campanaRepository = {
         p.estado,
         p.observaciones,
         p.horas_acreditadas,
+        p.calificacion,
         to_char(p.fecha_asistencia, 'YYYY-MM-DD"T"HH24:MI:SS') AS fecha_asistencia,
         p.marcado_por_usuario_id
       FROM participa p
@@ -746,19 +1034,90 @@ export const campanaRepository = {
     return rows;
   },
 
+  async obtenerVoluntarioBloqueado(idUsuario: number): Promise<{ bloqueado: boolean; motivo_bloqueo?: string; tipo_bloqueo?: string } | null> {
+    const { rows } = await pool.query(
+      `SELECT bloqueado, motivo_bloqueo, tipo_bloqueo FROM voluntario WHERE id_usuario = $1`,
+      [idUsuario]
+    );
+    if (rows.length === 0) return null;
+    const vol = rows[0];
+    return {
+      bloqueado: vol.bloqueado,
+      motivo_bloqueo: vol.motivo_bloqueo,
+      tipo_bloqueo: vol.tipo_bloqueo,
+    };
+  },
+
+  async bloquearVoluntario(idUsuario: number, motivo: string, tipo: 'MANUAL' | 'AUTOMATICO', administradorId: number): Promise<void> {
+    await pool.query(
+      `UPDATE voluntario SET bloqueado = TRUE, motivo_bloqueo = $1, tipo_bloqueo = $2 WHERE id_usuario = $3`,
+      [motivo, tipo, idUsuario]
+    );
+  },
+
+  async registrarHistorialBloqueo(idUsuario: number, motivo: string, tipo: string, administradorId: number | null): Promise<void> {
+    await pool.query(
+      `INSERT INTO historial_voluntario (id_voluntario, accion, motivo, tipo, realizado_por_usuario_id, fecha) VALUES ($1, 'bloqueo', $2, $3, $4, CURRENT_TIMESTAMP)`,
+      [idUsuario, motivo, tipo, administradorId]
+    );
+  },
+
+  async desbloquearVoluntario(idUsuario: number, motivo: string, administradorId: number): Promise<void> {
+    await pool.query(
+      `UPDATE voluntario SET bloqueado = FALSE, motivo_bloqueo = NULL, tipo_bloqueo = NULL WHERE id_usuario = $1`,
+      [idUsuario]
+    );
+    await pool.query(
+      `INSERT INTO historial_voluntario (id_voluntario, accion, motivo, tipo, realizado_por_usuario_id, fecha) VALUES ($1, 'desbloqueo', $2, NULL, $3, CURRENT_TIMESTAMP)`,
+      [idUsuario, motivo, administradorId]
+    );
+  },
+
+  async listarVoluntariosBloqueados(): Promise<ParticipacionItem[]> {
+    const { rows } = await pool.query(`
+      SELECT
+        p.id_participacion,
+        p.id_voluntario,
+        (u.nombre || ' ' || u.apellido) AS voluntario_nombre,
+        u.correo AS voluntario_correo,
+        u.telefono AS voluntario_telefono,
+        p.id_actividad,
+        a.nombre AS actividad_nombre,
+        to_char(a.fecha, 'YYYY-MM-DD') AS actividad_fecha,
+        to_char(p.fecha_inscripcion, 'YYYY-MM-DD"T"HH24:MI:SS') AS fecha_inscripcion,
+        p.asistio,
+        p.estado,
+        p.observaciones,
+        p.horas_acreditadas,
+        p.calificacion,
+        to_char(p.fecha_asistencia, 'YYYY-MM-DD"T"HH24:MI:SS') AS fecha_asistencia,
+        p.marcado_por_usuario_id
+      FROM participa p
+      JOIN usuario u ON u.id_usuario = p.id_voluntario
+      JOIN actividad a ON a.id_actividad = p.id_actividad
+      WHERE p.id_voluntario IN (
+        SELECT id_usuario FROM voluntario WHERE bloqueado = TRUE
+      )
+      ORDER BY p.fecha_inscripcion DESC
+    `);
+    return rows;
+  },
+
   async registrarAsistencia(idParticipacion: number, data: RegistroAsistenciaDTO, marcadoPorId: number): Promise<ParticipacionItem | null> {
     const estado = data.estado ?? (data.asistio ? 'Asistio' : 'No_Asistio');
     const horas = data.asistio ? (data.horas_acreditadas ?? 2) : 0;
+    const justificada = data.asistio ? null : (data.justificada ?? false);
     const query = `
       UPDATE participa
-      SET 
+      SET
         asistio = $1,
         estado = $2,
         horas_acreditadas = $3,
         observaciones = COALESCE($4, observaciones),
         fecha_asistencia = CASE WHEN $1 = TRUE THEN (CURRENT_TIMESTAMP AT TIME ZONE 'America/La_Paz') ELSE NULL END,
-        marcado_por_usuario_id = $5
-      WHERE id_participacion = $6
+        marcado_por_usuario_id = $5,
+        justificada = $6
+      WHERE id_participacion = $7
         AND estado IN ('Inscrito', 'Confirmado', 'Asistio', 'No_Asistio')
       RETURNING id_participacion
     `;
@@ -768,9 +1127,57 @@ export const campanaRepository = {
       horas,
       data.observaciones ?? null,
       marcadoPorId,
+      justificada,
       idParticipacion,
     ]);
     if (!rows[0]) return null;
     return this.obtenerParticipacionPorId(rows[0].id_participacion);
+  },
+
+  async contarInasistenciasInjustificadas(idUsuario: number): Promise<number> {
+    const { rows } = await pool.query(`
+      SELECT COUNT(*) AS total
+      FROM participates
+      WHERE id_voluntario = $1
+        AND estado = 'No_Asistio'
+        AND justificada = FALSE
+    `, [idUsuario]);
+    return parseInt(rows[0].total);
+  },
+
+  async crearNotificacion(usuarioId: number, tipo: string, titulo: string, mensaje: string, usuarioCreadorId: number | null): Promise<void> {
+    await pool.query(
+      `INSERT INTO notificaciones (usuario_id, tipo, titulo, mensaje, usuario_creador_id, leida, fecha_creacion) VALUES ($1, $2, $3, $4, $5, FALSE, CURRENT_TIMESTAMP)`,
+      [usuarioId, tipo, titulo, mensaje, usuarioCreadorId]
+    );
+  },
+
+  async obtenerNotificacionesNoLeidas(usuarioId: number): Promise<any[]> {
+    const { rows } = await pool.query(
+      `SELECT * FROM notificaciones WHERE usuario_id = $1 AND leida = FALSE ORDER BY fecha_creacion DESC`,
+      [usuarioId]
+    );
+    return rows;
+  },
+
+  async marcarNotificacionLeida(idNotificacion: number): Promise<void> {
+    await pool.query(
+      `UPDATE notificaciones SET leida = TRUE WHERE id_notificacion = $1`,
+      [idNotificacion]
+    );
+  },
+
+  async listarNotificaciones(usuarioId: number, soloNoLeidas: boolean = false): Promise<any[]> {
+    let query = `SELECT * FROM notificaciones WHERE usuario_id = $1`;
+    let params: any[] = [usuarioId];
+
+    if (soloNoLeidas) {
+      query += ` AND leida = FALSE`;
+    }
+
+    query += ` ORDER BY fecha_creacion DESC`;
+
+    const { rows } = await pool.query(query, params);
+    return rows;
   },
 };

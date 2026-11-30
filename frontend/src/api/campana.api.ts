@@ -3,7 +3,14 @@
 // LLAMADAS HTTP: Módulo Gestión de Campañas y Actividades
 // ============================================================================
 import api from './client';
-import type { Campana, CampanaFormDTO, Actividad, ActividadFormDTO, ParticipacionItem } from '../types/campana.types';
+import type {
+  Campana,
+  CampanaFormDTO,
+  Actividad,
+  ActividadFormDTO,
+  ActividadFoto,
+  ParticipacionItem,
+} from '../types/campana.types';
 
 export const campanaApi = {
   // --- Rutas Públicas (Landing) ---
@@ -49,7 +56,15 @@ export const campanaApi = {
   },
 
   // --- Actividades (Autenticado) ---
-  listarActividades: async (filtros: { id_campana?: number; tipo?: string; estado?: string; q?: string } = {}): Promise<Actividad[]> => {
+  listarActividades: async (filtros: {
+    id_campana?: number;
+    id_solicitud?: number;
+    tipo?: string;
+    estado?: string;
+    q?: string;
+    solo_recoleccion?: boolean;
+    sin_asociacion?: boolean;
+  } = {}): Promise<Actividad[]> => {
     const res = await api.get('/campanas/actividades', { params: filtros });
     return res.data;
   },
@@ -71,6 +86,33 @@ export const campanaApi = {
 
   eliminarActividad: async (id: number): Promise<{ mensaje: string }> => {
     const res = await api.delete(`/campanas/actividades/${id}`);
+    return res.data;
+  },
+
+  // --- Fotografías de actividades ---
+  listarFotosActividad: async (idActividad: number): Promise<ActividadFoto[]> => {
+    const res = await api.get(`/campanas/actividades/${idActividad}/fotos`);
+    return res.data;
+  },
+
+  subirFotosActividad: async (idActividad: number, files: File[]): Promise<{ mensaje: string; fotos: ActividadFoto[] }> => {
+    const data = new FormData();
+    files.forEach((file) => data.append('fotos', file));
+    const res = await api.post(`/campanas/actividades/${idActividad}/fotos`, data, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+    });
+    return res.data;
+  },
+
+  fotoActividadBlob: async (idActividad: number, idFoto: number): Promise<Blob> => {
+    const res = await api.get(`/campanas/actividades/${idActividad}/fotos/${idFoto}`, {
+      responseType: 'blob',
+    });
+    return res.data;
+  },
+
+  eliminarFotoActividad: async (idActividad: number, idFoto: number): Promise<{ mensaje: string }> => {
+    const res = await api.delete(`/campanas/actividades/${idActividad}/fotos/${idFoto}`);
     return res.data;
   },
 
@@ -110,9 +152,24 @@ export const campanaApi = {
 
   registrarAsistencia: async (
     idParticipacion: number,
-    data: { asistio: boolean; horas_acreditadas?: number; observaciones?: string }
+    data: { asistio: boolean; horas_acreditadas?: number; observaciones?: string; calificacion?: number }
   ): Promise<{ mensaje: string; participacion: ParticipacionItem }> => {
     const res = await api.post(`/campanas/actividades/participaciones/${idParticipacion}/asistencia`, data);
+    return res.data;
+  },
+
+  bloquearVoluntario: async (idUsuario: number, motivo: string, tipo: 'MANUAL' | 'AUTOMATICO'): Promise<{ mensaje: string }> => {
+    const res = await api.post(`/voluntarios/${idUsuario}/bloquear`, { motivo, tipo });
+    return res.data;
+  },
+
+  desbloquearVoluntario: async (idUsuario: number, motivo: string): Promise<{ mensaje: string }> => {
+    const res = await api.post(`/voluntarios/${idUsuario}/desbloquear`, { motivo });
+    return res.data;
+  },
+
+  listarVoluntariosBloqueados: async (): Promise<ParticipacionItem[]> => {
+    const res = await api.get('/voluntarios/bloqueados');
     return res.data;
   },
 };

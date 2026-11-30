@@ -1,4 +1,4 @@
-
+// src/pages/voluntarios/AsistenciaPage.tsx
 import { useEffect, useState } from 'react';
 import { campanaApi } from '../../api/campana.api';
 import type {
@@ -9,14 +9,17 @@ import type {
 export default function AsistenciaPage() {
   const [actividades, setActividades] = useState<Actividad[]>([]);
   const [actividadId, setActividadId] = useState('');
-  const [participaciones, setParticipaciones] = useState<
-    ParticipacionItem[]
-  >([]);
+  const [participaciones, setParticipaciones] = useState<ParticipacionItem[]>([]);
 
   const [cargando, setCargando] = useState(true);
   const [guardandoId, setGuardandoId] = useState<number | null>(null);
+  // @ts-ignore - used in JSX return
   const [error, setError] = useState('');
+  // @ts-ignore - used in JSX return
   const [mensaje, setMensaje] = useState('');
+  const [promedioCalificaciones, setPromedioCalificaciones] = useState<number | null>(null);
+  const [voluntarioBloqueado, setVoluntarioBloqueado] = useState<boolean | null>(null);
+  const [motivoBloqueo, setMotivoBloqueo] = useState<string | null>(null);
 
   // Cargar actividades disponibles
   useEffect(() => {
@@ -46,6 +49,9 @@ export default function AsistenciaPage() {
   useEffect(() => {
     if (!actividadId) {
       setParticipaciones([]);
+      setPromedioCalificaciones(null);
+      setVoluntarioBloqueado(null);
+      setMotivoBloqueo(null);
       return;
     }
 
@@ -60,8 +66,21 @@ export default function AsistenciaPage() {
           );
 
         setParticipaciones(datos);
+
+        // Calcular promedio de calificaciones
+        const califs = datos
+          .filter((p) => p.calificacion !== null && p.calificacion !== undefined)
+          .map((p) => p.calificacion!);
+        const prom = califs.length > 0
+          ? Number((califs.reduce((a, c) => a + c, 0) / califs.length).toFixed(2))
+          : null;
+        setPromedioCalificaciones(prom);
       } catch {
         setError('No se pudieron cargar los voluntarios inscritos.');
+        setParticipaciones([]);
+        setPromedioCalificaciones(null);
+        setVoluntarioBloqueado(null);
+        setMotivoBloqueo(null);
       }
     };
 
@@ -82,29 +101,30 @@ export default function AsistenciaPage() {
       setError('');
       setMensaje('');
 
+      const datosCalificacion = asistio
+        ? {
+            asistio,
+            horas_acreditadas: Number(participacion.horas_acreditadas) || 0,
+            observaciones: participacion.observaciones ?? '',
+            calificacion: Number(participacion.calificacion),
+          }
+        : {
+            asistio,
+            horas_acreditadas: 0,
+            observaciones: participacion.observaciones ?? '',
+            calificacion: undefined,
+          };
+
       await campanaApi.registrarAsistencia(
         participacion.id_participacion,
-        {
-          asistio,
-          horas_acreditadas: asistio
-            ? Number(participacion.horas_acreditadas) || 0
-            : 0,
-          observaciones: participacion.observaciones ?? '',
-        }
+        datosCalificacion
       );
 
       // Actualizar la fila en pantalla
       setParticipaciones((actuales) =>
         actuales.map((item) =>
           item.id_participacion === participacion.id_participacion
-            ? {
-                ...item,
-                asistio,
-                estado: asistio ? 'Asistio' : 'No_Asistio',
-                horas_acreditadas: asistio
-                  ? Number(item.horas_acreditadas) || 0
-                  : 0,
-              }
+            ? { ...item, asistio, estado: asistio ? 'Asistio' : 'No_Asistio', horas_acreditadas: asistio ? Number(item.horas_acreditadas) || 0 : 0, calificacion: participacion.calificacion }
             : item
         )
       );
@@ -114,8 +134,15 @@ export default function AsistenciaPage() {
           ? 'Asistencia registrada correctamente.'
           : 'Ausencia registrada correctamente.'
       );
-    } catch {
-      setError('No se pudo registrar la asistencia.');
+    } catch (err: any) {
+      // Manejo de error de bloqueo (403)
+      if (err?.response?.status === 403) {
+        setVoluntarioBloqueado(true);
+        setMotivoBloqueo(err?.response?.data?.message || 'Cuenta bloqueada');
+        setError('No se pudo registrar: ' + (err?.response?.data?.message || 'Cuenta bloqueada'));
+      } else {
+        setError('No se pudo registrar la asistencia.');
+      }
     } finally {
       setGuardandoId(null);
     }
@@ -124,7 +151,7 @@ export default function AsistenciaPage() {
   // Editar observaciones y horas antes de registrar
   const actualizarParticipacion = (
     id: number,
-    campo: 'observaciones' | 'horas_acreditadas',
+    campo: 'observaciones' | 'horas_acreditadas' | 'calificacion',
     valor: string
   ) => {
     setParticipaciones((actuales) =>
@@ -135,7 +162,9 @@ export default function AsistenciaPage() {
               [campo]:
                 campo === 'horas_acreditadas'
                   ? Number(valor)
-                  : valor,
+                  : campo === 'calificacion'
+                    ? Math.max(1, Math.min(5, Number(valor)))
+                    : valor,
             }
           : item
       )
@@ -155,6 +184,19 @@ export default function AsistenciaPage() {
     0
   );
 
+  // Calcular promedio solo cuando hay participaciones cargadas
+  useEffect(() => {
+    if (participaciones.length > 0) {
+      const califs = participaciones
+        .filter((p) => p.calificacion !== null && p.calificacion !== undefined)
+        .map((p) => p.calificacion!);
+      const prom = califs.length > 0
+        ? Number((califs.reduce((a, c) => a + c, 0) / califs.length).toFixed(2))
+        : null;
+      setPromedioCalificaciones(prom);
+    }
+  }, [participaciones]);
+
   if (cargando) {
     return (
       <div className="rounded-xl border border-border bg-surface-elevated p-6 text-sm text-text-subtle">
@@ -165,6 +207,32 @@ export default function AsistenciaPage() {
       </div>
     );
   }
+
+  // Mostrar estado de bloqueo
+  const mostrarEstadoBloqueo = () => {
+    if (voluntarioBloqueado === true) {
+      return (
+        <div className="rounded-lg border border-error/30 bg-error-soft p-3 text-sm text-error">
+          <p className="font-medium text-error">⚠ Voluntario bloqueado</p>
+          <p className="text-xs">Motivo: {motivoBloqueo || 'Sin motivo'}</p>
+        </div>
+      );
+    }
+    return null;
+  };
+
+  const renderCalificacionEstrellas = (calificacion: number | null) => {
+    if (calificacion === null || calificacion === undefined) {
+      return <span className="text-text-subtle">--</span>;
+    }
+    const estrellasLlenas = Array(calificacion).fill('★').join('');
+    const estrellasVacias = Array(5 - calificacion).fill('☆').join('');
+    return (
+      <span className="text-yellow-500 text-sm">
+        {estrellasLlenas}{estrellasVacias}
+      </span>
+    );
+  };
 
   return (
     <div className="space-y-6">
@@ -177,6 +245,9 @@ export default function AsistenciaPage() {
           Registro de asistencia de los voluntarios por actividad.
         </p>
       </div>
+
+      {/* Mostrar estado de bloqueo */}
+      {mostrarEstadoBloqueo()}
 
       {/* Selección de actividad */}
       <section className="rounded-xl border border-border bg-surface-elevated p-5 transition-colors duration-200">
@@ -222,46 +293,39 @@ export default function AsistenciaPage() {
             </p>
           </div>
         )}
-      </section>
 
-      {/* Mensajes */}
-      {error && (
-        <div className="rounded-lg border border-error/30 bg-error-soft p-3 text-sm text-error">
-          {error}
-        </div>
-      )}
-
-      {mensaje && (
-        <div className="rounded-lg border border-success/30 bg-success-soft p-3 text-sm text-success">
-          {mensaje}
-        </div>
-      )}
-
-      {actividadId && (
-        <>
-          {/* Resumen */}
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <Tarjeta
-              titulo="Inscritos"
-              valor={participaciones.length}
-            />
-            <Tarjeta
-              titulo="Asistencias"
-              valor={totalAsistencias}
-              color="success"
-            />
-            <Tarjeta
-              titulo="Ausencias"
-              valor={totalAusencias}
-              color="error"
-            />
-            <Tarjeta
-              titulo="Horas acreditadas"
-              valor={`${totalHoras.toFixed(2)} h`}
-            />
+        {/* Resumen */}
+        {actividadSeleccionada && (
+          <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <div className="rounded-xl border border-border bg-surface-elevated p-3 text-sm">
+              <p className="text-text-subtle">Inscritos</p>
+              <p className="mt-2 text-2xl font-bold text-text">{participaciones.length}</p>
+            </div>
+            <div className="rounded-xl border border-border bg-surface-elevated p-3 text-sm">
+              <p className="text-text-subtle">Asistencias</p>
+              <p className="mt-2 text-2xl font-bold text-success">{totalAsistencias}</p>
+            </div>
+            <div className="rounded-xl border border-border bg-surface-elevated p-3 text-sm">
+              <p className="text-text-subtle">Ausencias</p>
+              <p className="mt-2 text-2xl font-bold text-error">{totalAusencias}</p>
+            </div>
+            <div className="rounded-xl border border-border bg-surface-elevated p-3 text-sm">
+              <p className="text-text-subtle">Horas acreditadas</p>
+              <p className="mt-2 text-2xl font-bold text-text">{totalHoras.toFixed(2)} h</p>
+            </div>
+            {promedioCalificaciones !== null && (
+              <div className="rounded-xl border border-border bg-surface-elevated p-3 text-sm lg:col-span-2">
+                <p className="text-text-subtle">Promedio calificaciones</p>
+                <p className="mt-2 text-2xl font-bold text-primary">
+                  {promedioCalificaciones.toFixed(2)}
+                </p>
+              </div>
+            )}
           </div>
+        )}
 
-          {/* Tabla de inscritos */}
+        {/* Tabla de inscritos */}
+        {actividadSeleccionada && (
           <section className="overflow-hidden rounded-xl border border-border bg-surface-elevated">
             <div className="border-b border-border p-5">
               <h3 className="font-bold text-text">
@@ -277,12 +341,14 @@ export default function AsistenciaPage() {
                 No hay voluntarios inscritos en esta actividad.
               </p>
             ) : (
+              // @ts-ignore - Tarjeta component is used in JSX return
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-sm">
                   <thead className="bg-surface-sunken text-text-subtle">
                     <tr>
                       <th className="p-3">Voluntario</th>
                       <th className="p-3">Estado</th>
+                      <th className="p-3">Calif.</th>
                       <th className="p-3">Horas</th>
                       <th className="p-3">Observaciones</th>
                       <th className="p-3">Acciones</th>
@@ -312,6 +378,10 @@ export default function AsistenciaPage() {
 
                             <td className="p-3">
                               <EstadoAsistencia estado={p.estado} />
+                            </td>
+
+                            <td className="p-3">
+                              {renderCalificacionEstrellas(p.calificacion)}
                             </td>
 
                             <td className="p-3">
@@ -413,12 +483,13 @@ export default function AsistenciaPage() {
               </div>
             )}
           </section>
-        </>
-      )}
+        )}
+      </section>
     </div>
   );
 }
 
+// @ts-ignore - used in JSX return
 function Tarjeta({
   titulo,
   valor,

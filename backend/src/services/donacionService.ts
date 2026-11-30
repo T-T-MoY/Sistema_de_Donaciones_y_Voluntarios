@@ -17,6 +17,7 @@ import {
   validarMotivo,
 } from '../validators/donacionValidator';
 import { campanasIntegracion, solicitudesIntegracion } from './donacionIntegraciones';
+import { campanaRepository } from '../repositories/campanaRepository';
 import { donacionNotificador } from './donacionNotificador';
 import {
   ESTADOS_RECOJO,
@@ -499,6 +500,35 @@ export const donacionService = {
 
         idRecojo = await repo.insertarRecojo(c, id_donacion, recojoFinal);
 
+        // Integración Sprint 3: toda donación con recojo genera su actividad de
+        // recolección, visible y gestionable desde el módulo de actividades.
+        // Se crea en la misma transacción para no dejar donaciones sin tarea.
+        const estadoActividadRecojo =
+          recojoFinal.estado_recojo === 'ENTREGADA_ALMACEN'
+            ? 'Finalizada'
+            : recojoFinal.estado_recojo === 'EN_CAMINO' || recojoFinal.estado_recojo === 'RECOGIDA'
+              ? 'En_Curso'
+              : 'Planificada';
+        await campanaRepository.crearActividadEnTransaccion(
+          c,
+          {
+            nombre: `Recolección de donación ${codigo}`,
+            descripcion: `Recojo a domicilio de la donación ${codigo}: ${recojoFinal.descripcion_carga}`,
+            fecha: fechaHoyBolivia(),
+            hora_inicio: '00:00',
+            hora_fin: '23:59',
+            lugar: recojoFinal.direccion_recojo,
+            max_voluntarios: 1,
+            tipo_actividad: 'INVENTARIO',
+            id_donacion,
+            latitud: recojoFinal.latitud,
+            longitud: recojoFinal.longitud,
+            es_recoleccion: true,
+            estado: estadoActividadRecojo,
+          },
+          p.actor.id_usuario
+        );
+
         if (!esOnline && recojoFinal.financiado_por === 'ASOCIACION' && recojoFinal.costo_transporte_bob > 0) {
           const disponibleBob = await repo.saldoEconomicoDisponibleBOB(c);
           if (recojoFinal.costo_transporte_bob > disponibleBob + 0.001) {
@@ -640,6 +670,12 @@ export const donacionService = {
         financiado_por: financiadoPor,
         observaciones: obs,
       });
+
+      // Refleja el avance del recojo en la actividad de recolección asociada.
+      await campanaRepository.actualizarEstadoActividadPorDonacion(idDonacion, estadoRaw);
+      if (volId !== null) {
+        await campanaRepository.sincronizarVoluntarioRecojo(idDonacion, volId);
+      }
 
       if (
         financiadoPor === 'ASOCIACION' &&
@@ -827,6 +863,9 @@ export const donacionService = {
     const idDonacion = validarIdPositivo(id, 'la donación');
     await asegurarCuentaActiva(actor);
     const b = cuerpo(body);
+    // ---- Nueva validación: evitar que se procese la misma recepción dos veces
+    const yaTieneRecepcion = await repo.existeRecepcionPorDonacion(idDonacion);
+    if (yaTieneRecepcion) throw new AppError('Esta donación ya tiene una recepción registrada. No se puede procesar nuevamente.', 409);
     const declarada = Number(b.cantidad_declarada);
     const aceptada = Number(b.cantidad_aceptada);
     if (!Number.isFinite(declarada) || declarada <= 0 || !Number.isFinite(aceptada) || aceptada < 0 || aceptada > declarada) {
