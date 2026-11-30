@@ -28,11 +28,11 @@ router.get('/actividades/:id(\\d+)', asyncHandler(c.obtenerActividadPorId));
 router.get('/:id(\\d+)', asyncHandler(c.obtenerPorId));
 router.get('/', asyncHandler(c.listar));
 
-// Solo coordinador: consultar voluntarios inscritos
-router.get('/actividades/:id(\\d+)/voluntarios',esCoordinador,asyncHandler(c.listarVoluntariosActividad));
+// Coordinador o Administrador: consultar voluntarios inscritos
+router.get('/actividades/:id(\\d+)/voluntarios', esCoordinadorOAdmin, asyncHandler(c.listarVoluntariosActividad));
 
-// Solo coordinador: registrar asistencia
-router.post('/actividades/participaciones/:idParticipacion(\\d+)/asistencia',esCoordinador,asyncHandler(c.registrarAsistencia));
+// Coordinador o Administrador: registrar asistencia
+router.post('/actividades/participaciones/:idParticipacion(\\d+)/asistencia', esCoordinadorOAdmin, asyncHandler(c.registrarAsistencia));
 
 // CRUD de Campañas y Actividades (Solo Administrador)
 router.post('/', esAdmin, asyncHandler(c.crear));

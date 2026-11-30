@@ -588,7 +588,10 @@ export const campanaRepository = {
       ORDER BY p.fecha_inscripcion ASC
     `;
     const { rows } = await pool.query(query, [idActividad]);
-    return rows;
+    return rows.map((r) => ({
+      ...r,
+      horas_acreditadas: Number(r.horas_acreditadas || 0),
+    }));
   },
 
   async listarActividadesPorVoluntario(idUsuario: number): Promise<ParticipacionItem[]> {

@@ -315,7 +315,7 @@ export default function CampanasPage() {
       const vols = await campanaApi.listarVoluntariosActividad(act.id_actividad);
       setVoluntariosActividad(vols);
     } catch (err: any) {
-      alert('Error al cargar la lista de voluntarios de la actividad');
+      alert(err.response?.data?.error || 'Error al cargar la lista de voluntarios de la actividad');
     } finally {
       setCargandoVoluntarios(false);
     }
