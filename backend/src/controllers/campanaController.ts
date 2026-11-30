@@ -57,14 +57,17 @@ export const campanaController = {
 
   // --- Actividades ---
   async listarActividades(req: Request, res: Response) {
-    const { id_campana, tipo, estado, q } = req.query;
+    const { id_campana, id_solicitud, tipo, estado, q, solo_recoleccion, sin_asociacion } = req.query;
     const usuarioId = (req as any).usuario?.id_usuario;
     const actividades = await campanaService.listarActividades({
       id_campana: id_campana ? Number(id_campana) : undefined,
+      id_solicitud: id_solicitud ? Number(id_solicitud) : undefined,
       tipo: tipo as string,
       estado: estado as string,
       usuario_id: usuarioId,
       q: q as string,
+      solo_recoleccion: solo_recoleccion === 'true' || solo_recoleccion === '1',
+      sin_asociacion: sin_asociacion === 'true' || sin_asociacion === '1',
     });
     res.json(actividades);
   },
@@ -111,6 +114,38 @@ export const campanaController = {
     res.json({ mensaje: 'Actividad cancelada exitosamente' });
   },
 
+  // --- Fotografías de actividades ---
+  async listarFotosActividad(req: Request, res: Response) {
+    const id = Number(req.params.id);
+    res.json(await campanaService.listarFotosActividad(id));
+  },
+
+  async subirFotosActividad(req: Request, res: Response) {
+    const id = Number(req.params.id);
+    const actorId = (req as any).usuario.id_usuario;
+    const files = (req.files ?? []) as Express.Multer.File[];
+    const fotos = await campanaService.registrarFotosActividad(id, files, actorId);
+    res.status(201).json({ mensaje: 'Fotografías cargadas exitosamente', fotos });
+  },
+
+  async verFotoActividad(req: Request, res: Response) {
+    const id = Number(req.params.id);
+    const fotoId = Number(req.params.fotoId);
+    const foto = await campanaService.obtenerFotoActividad(id, fotoId);
+    res.type(foto.mime_type);
+    res.setHeader('Content-Disposition', `inline; filename="${encodeURIComponent(foto.nombre_original)}"`);
+    res.sendFile(foto.ruta, (err) => {
+      if (err && !res.headersSent) res.status(404).json({ error: 'Archivo de fotografía no encontrado.' });
+    });
+  },
+
+  async eliminarFotoActividad(req: Request, res: Response) {
+    const id = Number(req.params.id);
+    const fotoId = Number(req.params.fotoId);
+    await campanaService.eliminarFotoActividad(id, fotoId);
+    res.json({ mensaje: 'Fotografía eliminada exitosamente' });
+  },
+
   // --- Participaciones / Voluntariado ---
   async inscribirse(req: Request, res: Response) {
     const idActividad = Number(req.params.id);
@@ -154,6 +189,11 @@ export const campanaController = {
     res.json(voluntarios);
   },
 
+  async listarVoluntariosBloqueados(req: Request, res: Response) {
+    const voluntarios = await campanaService.listarVoluntariosBloqueados();
+    res.json(voluntarios);
+  },
+
   async misActividades(req: Request, res: Response) {
     const idUsuario = (req as any).usuario.id_usuario;
     const participaciones = await campanaService.listarMisActividades(idUsuario);
@@ -168,5 +208,36 @@ export const campanaController = {
       mensaje: 'Asistencia registrada exitosamente. Estado de voluntario actualizado.',
       participacion,
     });
+  },
+
+  async blockarVoluntario(req: Request, res: Response) {
+    const { idUsuario, motivo, tipo } = req.body;
+    const administradorId = (req as any).usuario.id_usuario;
+
+    if (!idUsuario || !motivo) {
+      res.status(400).json({ error: 'ID de voluntario y motivo son obligatorios' });
+      return;
+    }
+
+    if (tipo !== 'MANUAL' && tipo !== 'AUTOMATICO') {
+      res.status(400).json({ error: 'Tipo de bloqueo debe ser MANUAL o AUTOMATICO' });
+      return;
+    }
+
+    await campanaService.bloquearVoluntario(idUsuario, motivo, tipo, administradorId);
+    res.json({ mensaje: 'Voluntario bloqueado exitosamente' });
+  },
+
+  async desbloquearVoluntario(req: Request, res: Response) {
+    const { idUsuario, motivo } = req.body;
+    const administradorId = (req as any).usuario.id_usuario;
+
+    if (!idUsuario || !motivo) {
+      res.status(400).json({ error: 'ID de voluntario y motivo son obligatorios' });
+      return;
+    }
+
+    await campanaService.desbloquearVoluntario(idUsuario, motivo, administradorId);
+    res.json({ mensaje: 'Voluntario desbloqueado exitosamente' });
   },
 };

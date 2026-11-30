@@ -627,6 +627,12 @@ export const donacionRepository = {
     return r.rows[0] ? mapearRecojo(r.rows[0] as Fila) : null;
   },
 
+  async existeRecepcionPorDonacion(donacionId: number, client?: Db): Promise<boolean> {
+    const dbClient = client ?? pool;
+    const r = await dbClient.query(`SELECT 1 FROM donacion_recepciones WHERE donacion_id = $1 LIMIT 1`, [donacionId]);
+    return (r.rowCount ?? 0) > 0;
+  },
+
   async existeGastoPorRecojo(client: Db, idRecojo: number): Promise<boolean> {
     const r = await client.query(`SELECT 1 FROM donacion_gasto_recojo WHERE id_recojo = $1`, [idRecojo]);
     return r.rowCount === 1;

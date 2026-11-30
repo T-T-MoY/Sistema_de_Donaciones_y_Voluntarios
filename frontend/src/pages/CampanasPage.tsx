@@ -2,7 +2,10 @@ import { useState, useEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { useAuth } from '../context/AuthContext';
 import { campanaApi } from '../api/campana.api';
+import { ayudaApi } from '../api/ayuda.api';
 import api from '../api/client';
+import { MapaSelectorUbicacion } from '../components/donaciones/MapaRecojo';
+import { FotoActividadBlob, PanelFotosActividad } from '../components/campanas/FotosActividad';
 import type {
   Campana,
   CampanaFormDTO,
@@ -12,6 +15,7 @@ import type {
   EstadoCampana,
   TipoActividad,
 } from '../types/campana.types';
+import type { SolicitudAyuda } from '../types/ayuda.types';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 
 interface DonacionHistorial {
@@ -128,6 +132,7 @@ export default function CampanasPage() {
   // Estados de datos
   const [campanas, setCampanas] = useState<Campana[]>([]);
   const [actividades, setActividades] = useState<Actividad[]>([]);
+  const [solicitudesAyuda, setSolicitudesAyuda] = useState<SolicitudAyuda[]>([]);
   const [misParticipaciones, setMisParticipaciones] = useState<ParticipacionItem[]>([]);
   const [misDonaciones, setMisDonaciones] = useState<DonacionHistorial[]>([]);
   const [cargando, setCargando] = useState(true);
@@ -148,7 +153,10 @@ export default function CampanasPage() {
 
   // Filtros
   const [filtroTipoActividad, setFiltroTipoActividad] = useState<string>('TODAS');
+  const [filtroAsociacion, setFiltroAsociacion] = useState<'TODAS' | 'CON' | 'SIN'>('TODAS');
+  const [soloRecolecciones, setSoloRecolecciones] = useState(false);
   const [campanaFiltroActividades, setCampanaFiltroActividades] = useState<number | null>(null);
+  const [galeriaActividad, setGaleriaActividad] = useState<Actividad | null>(null);
 
   // Modales
   const [modalCampanaAbierto, setModalCampanaAbierto] = useState(false);
@@ -175,6 +183,11 @@ export default function CampanasPage() {
     max_voluntarios: 10,
     tipo_actividad: 'CAMPANA',
     id_campana: '',
+    solicitud_ayuda_id: '',
+    id_donacion: '',
+    latitud: null,
+    longitud: null,
+    es_recoleccion: false,
     estado: 'Planificada',
   });
 
@@ -197,6 +210,14 @@ export default function CampanasPage() {
       setCampanas(Array.isArray(camps) ? camps : []);
       setActividades(Array.isArray(acts) ? acts : []);
       setMisParticipaciones(Array.isArray(misActs) ? misActs : []);
+
+      // Solicitudes de ayuda para asociar actividades (solo si el usuario puede verlas).
+      try {
+        const sols = await ayudaApi.solicitudes();
+        setSolicitudesAyuda(Array.isArray(sols) ? sols : []);
+      } catch {
+        setSolicitudesAyuda([]);
+      }
 
       // Cargar donaciones del usuario autenticado (siempre con items de la respuesta paginada)
       try {
@@ -304,8 +325,13 @@ export default function CampanasPage() {
       hora_fin: '13:00',
       lugar: '',
       max_voluntarios: 10,
-      tipo_actividad: idCampanaPrevia ? 'CAMPANA' : 'CAMPANA',
-      id_campana: idCampanaPrevia ?? (campanas.length > 0 ? campanas[0].id_campana : ''),
+      tipo_actividad: idCampanaPrevia ? 'CAMPANA' : 'GENERAL',
+      id_campana: idCampanaPrevia ?? '',
+      solicitud_ayuda_id: '',
+      id_donacion: '',
+      latitud: null,
+      longitud: null,
+      es_recoleccion: false,
       estado: 'Planificada',
     });
     setModalActividadAbierto(true);
@@ -322,7 +348,15 @@ export default function CampanasPage() {
       lugar: act.lugar,
       max_voluntarios: act.max_voluntarios,
       tipo_actividad: act.tipo_actividad,
-      id_campana: act.campanas_asociadas && act.campanas_asociadas.length > 0 ? act.campanas_asociadas[0].id_campana : '',
+      id_campana:
+        act.campanas_asociadas && act.campanas_asociadas.length > 0
+          ? act.campanas_asociadas[0].id_campana
+          : '',
+      solicitud_ayuda_id: act.solicitud_ayuda_id ?? '',
+      id_donacion: act.id_donacion ?? '',
+      latitud: act.latitud ?? null,
+      longitud: act.longitud ?? null,
+      es_recoleccion: act.es_recoleccion,
       estado: act.estado,
     });
     setModalActividadAbierto(true);
@@ -331,15 +365,19 @@ export default function CampanasPage() {
   const guardarActividad = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
-      const campanaSeleccionada =
-        formActividad.tipo_actividad === 'CAMPANA' && formActividad.id_campana !== ''
-          ? Number(formActividad.id_campana)
-          : null;
+      const tipo = formActividad.tipo_actividad ?? 'GENERAL';
+      const numeroOpcional = (valor: number | '' | null | undefined): number | null =>
+        valor === '' || valor === null || valor === undefined ? null : Number(valor);
 
       const payload: ActividadFormDTO = {
         ...formActividad,
         max_voluntarios: Number(formActividad.max_voluntarios),
-        id_campana: campanaSeleccionada as any,
+        id_campana: tipo === 'CAMPANA' ? numeroOpcional(formActividad.id_campana) : null,
+        solicitud_ayuda_id: tipo === 'SOLICITUD_AYUDA' ? numeroOpcional(formActividad.solicitud_ayuda_id) : null,
+        id_donacion: numeroOpcional(formActividad.id_donacion),
+        latitud: formActividad.latitud ?? null,
+        longitud: formActividad.longitud ?? null,
+        es_recoleccion: formActividad.es_recoleccion === true,
       };
 
       if (actividadEditando) {
@@ -429,6 +467,12 @@ export default function CampanasPage() {
     if (filtroTipoActividad !== 'TODAS' && act.tipo_actividad !== filtroTipoActividad) {
       return false;
     }
+    const tieneAsociacion = Boolean(
+      act.campanas_asociadas?.length || act.solicitud_ayuda_id
+    );
+    if (filtroAsociacion === 'CON' && !tieneAsociacion) return false;
+    if (filtroAsociacion === 'SIN' && tieneAsociacion) return false;
+    if (soloRecolecciones && !act.es_recoleccion) return false;
     return true;
   });
 
@@ -973,6 +1017,27 @@ export default function CampanasPage() {
                       {btn.label}
                     </button>
                   ))}
+                  <div className="flex items-center gap-2 ml-1 pl-2 border-l border-border">
+                    <label className="text-[11px] font-bold uppercase tracking-wider text-text-muted">Asociación</label>
+                    <select
+                      value={filtroAsociacion}
+                      onChange={(e) => setFiltroAsociacion(e.target.value as 'TODAS' | 'CON' | 'SIN')}
+                      className="px-2 py-1 rounded-lg border border-border bg-surface-elevated text-xs font-semibold text-text"
+                    >
+                      <option value="TODAS">Todas</option>
+                      <option value="CON">Con campaña/solicitud</option>
+                      <option value="SIN">Independientes</option>
+                    </select>
+                    <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-text cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={soloRecolecciones}
+                        onChange={(e) => setSoloRecolecciones(e.target.checked)}
+                        className="accent-primary"
+                      />
+                      Solo recolecciones
+                    </label>
+                  </div>
                 </div>
 
                 {campanaFiltroActividades && (
@@ -1018,17 +1083,24 @@ export default function CampanasPage() {
                       >
                         <div>
                           <div className="flex items-center justify-between gap-2 mb-2.5">
-                            <span
-                              className={`px-2.5 py-1 rounded-md text-[11px] font-bold uppercase tracking-wider ${
-                                act.tipo_actividad === 'CAMPANA'
-                                  ? 'bg-success-soft text-success dark:bg-success-soft dark:text-success'
-                                  : act.tipo_actividad === 'SOLICITUD_AYUDA'
-                                  ? 'bg-warning-soft text-warning dark:bg-warning-soft dark:text-warning'
-                                  : 'bg-primary-soft text-primary dark:bg-primary-soft dark:text-primary-hover'
-                              }`}
-                            >
-                              {ETIQUETAS_TIPO_ACTIVIDAD[act.tipo_actividad] || act.tipo_actividad}
-                            </span>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span
+                                className={`px-2.5 py-1 rounded-md text-[11px] font-bold uppercase tracking-wider ${
+                                  act.tipo_actividad === 'CAMPANA'
+                                    ? 'bg-success-soft text-success dark:bg-success-soft dark:text-success'
+                                    : act.tipo_actividad === 'SOLICITUD_AYUDA'
+                                    ? 'bg-warning-soft text-warning dark:bg-warning-soft dark:text-warning'
+                                    : 'bg-primary-soft text-primary dark:bg-primary-soft dark:text-primary-hover'
+                                }`}
+                              >
+                                {ETIQUETAS_TIPO_ACTIVIDAD[act.tipo_actividad] || act.tipo_actividad}
+                              </span>
+                              {act.es_recoleccion && (
+                                <span className="px-2 py-1 rounded-md text-[11px] font-bold uppercase tracking-wider bg-info-soft text-info dark:bg-info-soft dark:text-info">
+                                  Recolección
+                                </span>
+                              )}
+                            </div>
                             <span
                               className={`text-xs font-bold px-2.5 py-1 rounded-full tabular-nums ${
                                 sinCupos
@@ -1072,15 +1144,46 @@ export default function CampanasPage() {
                               </div>
                             )}
                             {act.tipo_actividad === 'SOLICITUD_AYUDA' && (
-                              <div className="flex items-center gap-2 text-warning dark:text-warning font-semibold">
+                              <div className="flex items-start gap-2 text-warning dark:text-warning font-semibold">
                                 {Icono.heart}
-                                <span className="truncate">Apoyo a Solicitud de Ayuda #{act.solicitud_ayuda_id || 1}</span>
+                                <span className="truncate">
+                                  Solicitud de ayuda:{' '}
+                                  {act.solicitud_ayuda
+                                    ? `${act.solicitud_ayuda.codigo} · ${act.solicitud_ayuda.beneficiario_nombre} (${act.solicitud_ayuda.estado})`
+                                    : act.solicitud_ayuda_id
+                                    ? `#${act.solicitud_ayuda_id}`
+                                    : 'sin solicitud vinculada'}
+                                </span>
                               </div>
                             )}
                             {act.tipo_actividad === 'INVENTARIO' && (
                               <div className="flex items-center gap-2 text-primary dark:text-primary-hover font-semibold">
                                 {Icono.box}
                                 <span className="truncate">Almacén Central de Inventario</span>
+                              </div>
+                            )}
+                            {act.es_recoleccion && act.donacion?.recojo && (
+                              <div className="mt-1 pt-2 border-t border-border/60 space-y-1.5 text-[11px]">
+                                <div className="flex items-start gap-2 font-semibold text-text dark:text-text">
+                                  {Icono.pin}
+                                  <span>Recojo: {act.donacion.recojo.direccion_recojo}</span>
+                                </div>
+                                <div className="flex items-center gap-2 text-text-muted dark:text-text-subtle">
+                                  <span>Donación {act.donacion.codigo}</span>
+                                  <span className="px-1.5 py-0.5 rounded bg-surface-elevated border border-border font-bold uppercase">
+                                    {act.donacion.recojo.estado_recojo}
+                                  </span>
+                                </div>
+                                {act.donacion.donante_nombre && (
+                                  <div className="text-text-muted dark:text-text-subtle">
+                                    Donante: {act.donacion.donante_nombre}
+                                  </div>
+                                )}
+                                {act.donacion.recojo.voluntario_nombre && (
+                                  <div className="text-success dark:text-success font-semibold">
+                                    Voluntario asignado: {act.donacion.recojo.voluntario_nombre}
+                                  </div>
+                                )}
                               </div>
                             )}
                           </div>
@@ -1158,6 +1261,22 @@ export default function CampanasPage() {
                                   : 'Solicitar unirme como voluntario'}
                               </button>
                             </>
+                          )}
+
+                          {act.total_fotos !== undefined && act.total_fotos > 0 && (
+                            <button
+                              onClick={async () => {
+                                try {
+                                  const detalle = await campanaApi.obtenerActividadPorId(act.id_actividad);
+                                  setGaleriaActividad(detalle);
+                                } catch (err: any) {
+                                  alert(err.response?.data?.error || 'No se pudieron cargar las fotografías.');
+                                }
+                              }}
+                              className="press w-full py-2 px-3 rounded-xl text-xs font-semibold border border-border bg-surface-elevated hover:bg-surface-inset/70 text-text inline-flex items-center justify-center gap-1.5"
+                            >
+                              📷 Ver fotografías ({act.total_fotos})
+                            </button>
                           )}
 
                           {/* Acciones de administración / coordinación */}
@@ -1495,6 +1614,48 @@ export default function CampanasPage() {
       )}
 
       {/* ===================================================================== */}
+      {/* MODAL: GALERÍA DE FOTOGRAFÍAS DE LA ACTIVIDAD */}
+      {/* ===================================================================== */}
+      {galeriaActividad &&
+        createPortal(
+          <div className="fixed inset-0 z-[100] flex items-end sm:items-center justify-center bg-night/70 p-0 sm:p-4 backdrop-blur-sm">
+            <div className="bg-surface dark:bg-surface rounded-t-2xl sm:rounded-2xl max-w-3xl w-full p-5 sm:p-6 shadow-deep border border-border max-h-[92dvh] overflow-y-auto">
+              <div className="flex items-start justify-between gap-3 mb-4">
+                <div>
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-primary">Galería de la actividad</span>
+                  <h3 className="text-lg font-bold text-text mt-1">{galeriaActividad.nombre}</h3>
+                  <p className="text-xs text-text-muted">
+                    {galeriaActividad.fotos?.length ?? 0} fotografía(s) · {galeriaActividad.fecha} · {galeriaActividad.lugar}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setGaleriaActividad(null)}
+                  className="press p-1.5 rounded-lg text-text-subtle hover:text-text hover:bg-surface-elevated"
+                >
+                  {Icono.close}
+                </button>
+              </div>
+              {!galeriaActividad.fotos || galeriaActividad.fotos.length === 0 ? (
+                <p className="text-sm text-text-muted py-8 text-center">Esta actividad aún no tiene fotografías.</p>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  {galeriaActividad.fotos.map((foto) => (
+                    <FotoActividadBlob
+                      key={foto.id_foto}
+                      idActividad={galeriaActividad.id_actividad}
+                      foto={foto}
+                      className="w-full max-h-72 object-contain rounded-xl border border-border bg-surface-sunken"
+                    />
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {/* ===================================================================== */}
       {/* MODAL: CREAR / EDITAR ACTIVIDAD */}
       {/* ===================================================================== */}
       {modalActividadAbierto &&
@@ -1615,13 +1776,14 @@ export default function CampanasPage() {
 
               {formActividad.tipo_actividad === 'CAMPANA' && (
                 <div>
-                  <label className="block text-xs font-bold text-text dark:text-text-subtle uppercase mb-1">Vincular a Campaña</label>
+                  <label className="block text-xs font-bold text-text dark:text-text-subtle uppercase mb-1">Campaña asociada *</label>
                   <select
-                    value={formActividad.id_campana}
+                    required
+                    value={formActividad.id_campana ?? ''}
                     onChange={(e) => setFormActividad({ ...formActividad, id_campana: e.target.value === '' ? '' : Number(e.target.value) })}
                     className="w-full px-3 py-2 rounded-xl border border-border dark:border-border bg-surface-elevated dark:bg-surface-elevated text-text dark:text-text focus:ring-2 focus:ring-primary focus:outline-hidden"
                   >
-                    <option value="">-- Sin campaña asociada --</option>
+                    <option value="">-- Selecciona una campaña --</option>
                     {campanas.map((c) => (
                       <option key={c.id_campana} value={c.id_campana}>
                         {c.nombre} ({c.estado})
@@ -1629,6 +1791,88 @@ export default function CampanasPage() {
                     ))}
                   </select>
                 </div>
+              )}
+
+              {formActividad.tipo_actividad === 'SOLICITUD_AYUDA' && (
+                <div>
+                  <label className="block text-xs font-bold text-text dark:text-text-subtle uppercase mb-1">Solicitud de ayuda asociada *</label>
+                  <select
+                    required
+                    value={formActividad.solicitud_ayuda_id ?? ''}
+                    onChange={(e) =>
+                      setFormActividad({
+                        ...formActividad,
+                        solicitud_ayuda_id: e.target.value === '' ? '' : Number(e.target.value),
+                      })
+                    }
+                    className="w-full px-3 py-2 rounded-xl border border-border dark:border-border bg-surface-elevated dark:bg-surface-elevated text-text dark:text-text focus:ring-2 focus:ring-primary focus:outline-hidden"
+                  >
+                    <option value="">-- Selecciona una solicitud --</option>
+                    {solicitudesAyuda.map((s) => (
+                      <option key={s.id_solicitud} value={s.id_solicitud}>
+                        {s.codigo} · {s.beneficiario_nombre} ({s.estado} · {s.tipo_ayuda})
+                      </option>
+                    ))}
+                  </select>
+                  {solicitudesAyuda.length === 0 && (
+                    <p className="mt-1 text-[11px] text-text-muted">
+                      No hay solicitudes visibles para tu cuenta. Un administrador puede asociarlas.
+                    </p>
+                  )}
+                </div>
+              )}
+
+              {formActividad.tipo_actividad === 'GENERAL' && (
+                <p className="text-[11px] text-text-muted bg-surface-sunken rounded-xl p-3 border border-border">
+                  Actividad independiente: no se vinculará a ninguna campaña ni solicitud de ayuda.
+                </p>
+              )}
+
+              {actividadEditando?.es_recoleccion && (
+                <div className="text-[11px] text-text bg-surface-sunken rounded-xl p-3 border border-border space-y-1">
+                  <p className="font-bold text-text">Actividad de recolección generada desde donaciones</p>
+                  <p>
+                    Donación: {actividadEditando.donacion?.codigo ?? `#${actividadEditando.id_donacion ?? '—'}`}
+                    {actividadEditando.donacion?.donante_nombre ? ` · Donante: ${actividadEditando.donacion.donante_nombre}` : ''}
+                  </p>
+                  <p>La dirección, coordenadas y estado del recojo se sincronizan con el módulo de donaciones.</p>
+                </div>
+              )}
+
+              <div className="space-y-2">
+                <label className="block text-xs font-bold text-text dark:text-text-subtle uppercase">
+                  Ubicación en el mapa
+                </label>
+                <MapaSelectorUbicacion
+                  lat={formActividad.latitud ?? null}
+                  lng={formActividad.longitud ?? null}
+                  onSelect={(lat, lng) => setFormActividad({ ...formActividad, latitud: lat, longitud: lng })}
+                  altura="200px"
+                  etiqueta="la actividad"
+                />
+                {(formActividad.latitud !== null || formActividad.longitud !== null) && (
+                  <button
+                    type="button"
+                    onClick={() => setFormActividad({ ...formActividad, latitud: null, longitud: null })}
+                    className="text-[11px] font-semibold text-error hover:underline"
+                  >
+                    Quitar coordenadas
+                  </button>
+                )}
+              </div>
+
+              {actividadEditando && (
+                <PanelFotosActividad
+                  idActividad={actividadEditando.id_actividad}
+                  puedeEditar={esCoordinador}
+                  onCambio={() => {
+                    cargarTodo();
+                    campanaApi
+                      .obtenerActividadPorId(actividadEditando.id_actividad)
+                      .then((act) => setActividadEditando(act))
+                      .catch(() => undefined);
+                  }}
+                />
               )}
 
               <div className="flex flex-col-reverse sm:flex-row justify-end gap-2.5 sm:gap-3 pt-4 border-t border-border dark:border-border">

@@ -37,6 +37,47 @@ export interface CampanaFormDTO {
   estado?: EstadoCampana;
 }
 
+export interface ActividadFoto {
+  id_foto: number;
+  id_actividad: number;
+  nombre_original: string;
+  mime_type: string;
+  tamanio_bytes: number;
+  fecha_subida: string;
+  subido_por_nombre?: string | null;
+  url?: string;
+}
+
+export interface ActividadSolicitudResumen {
+  id_solicitud: number;
+  codigo: string;
+  estado: string;
+  tipo_ayuda: string;
+  prioridad: string;
+  beneficiario_nombre: string;
+}
+
+export interface ActividadRecojoResumen {
+  direccion_recojo: string;
+  estado_recojo: string;
+  descripcion_carga: string;
+  tamano_carga: string;
+  latitud: number | null;
+  longitud: number | null;
+  voluntario_usuario_id: number | null;
+  voluntario_nombre: string | null;
+}
+
+export interface ActividadDonacionResumen {
+  id_donacion: number;
+  codigo: string;
+  tipo_donacion: string;
+  estado: string;
+  descripcion: string | null;
+  donante_nombre: string | null;
+  recojo: ActividadRecojoResumen | null;
+}
+
 export interface Actividad {
   id_actividad: number;
   nombre: string;
@@ -49,12 +90,19 @@ export interface Actividad {
   tipo_actividad: TipoActividad;
   solicitud_ayuda_id: number | null;
   id_donacion: number | null;
+  latitud: number | null;
+  longitud: number | null;
+  es_recoleccion: boolean;
   estado: EstadoActividad;
   creado_por_usuario_id: number;
   creador_nombre?: string;
   fecha_creacion: string;
   fecha_actualizacion: string;
   campanas_asociadas?: { id_campana: number; nombre: string; estado?: EstadoCampana }[];
+  solicitud_ayuda?: ActividadSolicitudResumen | null;
+  donacion?: ActividadDonacionResumen | null;
+  fotos?: ActividadFoto[];
+  total_fotos?: number;
   voluntarios_inscritos?: number;
   cupos_disponibles?: number;
   mi_participacion?: ParticipacionItem | null;
@@ -69,7 +117,12 @@ export interface ActividadFormDTO {
   lugar: string;
   max_voluntarios: number;
   tipo_actividad?: TipoActividad;
-  id_campana?: number | '';
+  id_campana?: number | '' | null;
+  solicitud_ayuda_id?: number | '' | null;
+  id_donacion?: number | '' | null;
+  latitud?: number | null;
+  longitud?: number | null;
+  es_recoleccion?: boolean;
   estado?: EstadoActividad;
 }
 
@@ -94,4 +147,5 @@ export interface ParticipacionItem {
   horas_acreditadas: number;
   fecha_asistencia: string | null;
   marcado_por_usuario_id: number | null;
+  calificacion: number | null; // 1-5 o null si no fue calificado
 }

@@ -7,6 +7,7 @@ import ReportesTab from '../components/donaciones/ReportesTab';
 import InventarioTab from '../components/donaciones/InventarioTab';
 import EntregasTab from '../components/donaciones/EntregasTab';
 import MapaRecojosLista from '../components/donaciones/MapaRecojo';
+import RecepcionModal from '../components/donaciones/RecepcionModal';
 import donacionApi from '../api/donacion.api';
 import {
   ETIQUETA_ESTADO_RECOJO,
@@ -55,6 +56,21 @@ const DonacionesPage = () => {
 
   const [recojos, setRecojos] = useState<RecojoDetalle[]>([]);
   const [cargandoRecojos, setCargandoRecojos] = useState(false);
+
+  // Reception modal state (Phase 3)
+  const [abreRecepcion, setAbreRecepcion] = useState(false);
+  const [recepcionDonacionId, setRecepcionDonacionId] = useState<number | null>(null);
+  const [recepcionTipo, setRecepcionTipo] = useState<'ALIMENTO' | 'MATERIAL' | 'ECONOMICO'>('ECONOMICO');
+  const [recepcionPendiente, setRecepcionPendiente] = useState(0);
+  const [recepcionUnidad, setRecepcionUnidad] = useState<string | null>(null);
+
+  const onConfirmRecepcion = useCallback((donacionId: number, tipo: 'ALIMENTO' | 'MATERIAL' | 'ECONOMICO', pendiente: number, unidad: string | null) => {
+    setRecepcionDonacionId(donacionId);
+    setRecepcionTipo(tipo);
+    setRecepcionPendiente(pendiente);
+    setRecepcionUnidad(unidad);
+    setAbreRecepcion(true);
+  }, []);
 
   const cargarRecojos = useCallback(async () => {
     if (!esAdmin && !esVoluntario) return;
@@ -113,6 +129,7 @@ const DonacionesPage = () => {
             rol={rol}
             campanaIdInicial={campanaIdInicial}
             onCampanaIdConsumido={() => setCampanaIdInicial(undefined)}
+            onConfirmRecepcion={onConfirmRecepcion}
           />
         )}
 
@@ -196,6 +213,21 @@ const DonacionesPage = () => {
         )}
 
         {esAdmin && pestana === 'reportes' && <ReportesTab />}
+        {/* Recepcion Modal (Phase 3) - solo para admin/voluntario */}
+        {abreRecepcion && (
+          <RecepcionModal
+            isOpen={abreRecepcion}
+            donacionId={recepcionDonacionId!}
+            tipo={recepcionTipo}
+            pendiente={recepcionPendiente}
+            unidad={recepcionUnidad}
+            onClose={() => setAbreRecepcion(false)}
+            onSuccess={() => {
+              void cargarRecojos();
+              setAbreRecepcion(false);
+            }}
+          />
+        )}
       </div>
     </div>
   );

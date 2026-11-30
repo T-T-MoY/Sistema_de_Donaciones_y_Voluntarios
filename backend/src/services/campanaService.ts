@@ -2,6 +2,7 @@
 // ============================================================================
 // CAPA: Servicio. Lógica de negocio de Campañas y Actividades.
 // ============================================================================
+import { randomUUID } from 'crypto';
 import { campanaRepository } from '../repositories/campanaRepository';
 import type {
   Campana,
@@ -10,10 +11,144 @@ import type {
   Actividad,
   ActividadCrearDTO,
   ActividadActualizarDTO,
+  ActividadFoto,
   ParticipacionItem,
   RegistroAsistenciaDTO,
+  TipoActividad,
 } from '../models/campanaModel';
+import { TIPOS_ACTIVIDAD } from '../models/campanaModel';
 import { AppError } from '../utils/AppError';
+
+const COORDENADAS_FUERA_DE_RANGO =
+  'Las coordenadas no son válidas: la latitud debe estar entre -90 y 90 y la longitud entre -180 y 180.';
+
+const validarCoordenadas = (
+  latitud: number | null | undefined,
+  longitud: number | null | undefined
+): void => {
+  const tieneLat = latitud !== null && latitud !== undefined;
+  const tieneLng = longitud !== null && longitud !== undefined;
+  if (tieneLat !== tieneLng) {
+    throw new AppError('Debes indicar latitud y longitud juntas o dejar ambas vacías.', 400);
+  }
+  if (!tieneLat || !tieneLng) return;
+  if (
+    !Number.isFinite(Number(latitud)) ||
+    !Number.isFinite(Number(longitud)) ||
+    Number(latitud) < -90 ||
+    Number(latitud) > 90 ||
+    Number(longitud) < -180 ||
+    Number(longitud) > 180
+  ) {
+    throw new AppError(COORDENADAS_FUERA_DE_RANGO, 400);
+  }
+};
+
+const normalizarTipo = (tipo: unknown): TipoActividad | undefined => {
+  if (tipo === undefined || tipo === null || tipo === '') return undefined;
+  const valor = String(tipo).toUpperCase();
+  if (!(TIPOS_ACTIVIDAD as readonly string[]).includes(valor)) {
+    throw new AppError('El tipo de actividad no es válido.', 400);
+  }
+  return valor as TipoActividad;
+};
+
+const idOpcional = (valor: unknown, campo: string): number | null => {
+  if (valor === undefined || valor === null || valor === '') return null;
+  const n = Number(valor);
+  if (!Number.isInteger(n) || n <= 0) {
+    throw new AppError(`El identificador de ${campo} no es válido.`, 400);
+  }
+  return n;
+};
+
+const inferirTipo = (p: {
+  id_campana: number | null;
+  solicitud_ayuda_id: number | null;
+  id_donacion: number | null;
+  es_recoleccion: boolean;
+}): TipoActividad => {
+  if (p.es_recoleccion) return 'INVENTARIO';
+  if (p.id_campana) return 'CAMPANA';
+  if (p.solicitud_ayuda_id) return 'SOLICITUD_AYUDA';
+  return 'GENERAL';
+};
+
+/**
+ * Valida que la asociación declarada sea coherente:
+ *  - CAMPANA           → exactamente una campaña, sin solicitud.
+ *  - SOLICITUD_AYUDA   → exactamente una solicitud, sin campaña.
+ *  - INVENTARIO        → puede apuntar a una donación, sin campaña/solicitud.
+ *  - GENERAL           → independiente, sin campaña/solicitud.
+ */
+const validarAsociacion = async (p: {
+  tipo: TipoActividad;
+  id_campana: number | null;
+  solicitud_ayuda_id: number | null;
+  id_donacion: number | null;
+  es_recoleccion: boolean;
+}): Promise<void> => {
+  if (p.tipo === 'CAMPANA') {
+    if (!p.id_campana) {
+      throw new AppError('Una actividad de campaña debe estar asociada a una campaña.', 400);
+    }
+    if (p.solicitud_ayuda_id) {
+      throw new AppError('Una actividad de campaña no puede estar asociada a una solicitud de ayuda.', 400);
+    }
+    if (!(await campanaRepository.existeCampana(p.id_campana))) {
+      throw new AppError('La campaña indicada no existe.', 404);
+    }
+  } else if (p.tipo === 'SOLICITUD_AYUDA') {
+    if (!p.solicitud_ayuda_id) {
+      throw new AppError('Una actividad de ayuda debe estar asociada a una solicitud de ayuda.', 400);
+    }
+    if (p.id_campana) {
+      throw new AppError('Una actividad de ayuda no puede estar asociada a una campaña.', 400);
+    }
+    if (!(await campanaRepository.obtenerSolicitudResumen(p.solicitud_ayuda_id))) {
+      throw new AppError('La solicitud de ayuda indicada no existe.', 404);
+    }
+  } else {
+    if (p.id_campana) {
+      throw new AppError('Solo las actividades de tipo CAMPANA pueden asociarse a una campaña.', 400);
+    }
+    if (p.solicitud_ayuda_id) {
+      throw new AppError('Solo las actividades de tipo SOLICITUD_AYUDA pueden asociarse a una solicitud.', 400);
+    }
+  }
+
+  if (p.id_donacion !== null && p.id_donacion !== undefined) {
+    const donacion = await campanaRepository.obtenerDonacionRecojo(p.id_donacion);
+    if (!donacion) throw new AppError('La donación indicada no existe.', 404);
+  }
+
+  if (p.es_recoleccion) {
+    if (!p.id_donacion) {
+      throw new AppError(
+        'Una actividad de recolección debe estar vinculada a una donación con recojo para conservar los datos del donante.',
+        400
+      );
+    }
+    const donacion = await campanaRepository.obtenerDonacionRecojo(p.id_donacion);
+    if (!donacion || !donacion.direccion_recojo) {
+      throw new AppError('La donación indicada no tiene datos de recojo registrados.', 400);
+    }
+  }
+};
+
+const MIME_PERMITIDOS = ['image/jpeg', 'image/png', 'image/webp'];
+
+const detectarMimeReal = (buffer: Buffer): string => {
+  const jpeg = buffer.length >= 3 && buffer[0] === 0xff && buffer[1] === 0xd8 && buffer[2] === 0xff;
+  const png =
+    buffer.length >= 8 &&
+    buffer.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+  const webp =
+    buffer.length >= 12 &&
+    buffer.toString('ascii', 0, 4) === 'RIFF' &&
+    buffer.toString('ascii', 8, 12) === 'WEBP';
+  return jpeg ? 'image/jpeg' : png ? 'image/png' : webp ? 'image/webp' : '';
+};
 
 export const campanaService = {
   // Campañas
@@ -57,7 +192,16 @@ export const campanaService = {
 
   // Actividades
   async listarActividades(
-    filtros: { id_campana?: number; tipo?: string; estado?: string; usuario_id?: number; q?: string } = {}
+    filtros: {
+      id_campana?: number;
+      id_solicitud?: number;
+      tipo?: string;
+      estado?: string;
+      usuario_id?: number;
+      q?: string;
+      solo_recoleccion?: boolean;
+      sin_asociacion?: boolean;
+    } = {}
   ): Promise<Actividad[]> {
     return campanaRepository.listarActividades(filtros);
   },
@@ -87,15 +231,117 @@ export const campanaService = {
     if (!data.max_voluntarios || data.max_voluntarios <= 0) {
       throw new AppError('El cupo máximo de voluntarios debe ser mayor a 0', 400);
     }
-    return campanaRepository.crearActividad(data, creadorId);
+
+    const idCampana = idOpcional(data.id_campana, 'la campaña');
+    const idSolicitud = idOpcional(data.solicitud_ayuda_id, 'la solicitud de ayuda');
+    const idDonacion = idOpcional(data.id_donacion, 'la donación');
+    const esRecoleccion = data.es_recoleccion === true;
+
+    validarCoordenadas(data.latitud, data.longitud);
+
+    let latitud = data.latitud ?? null;
+    let longitud = data.longitud ?? null;
+    if (esRecoleccion && idDonacion && (latitud === null || longitud === null)) {
+      const donacion = await campanaRepository.obtenerDonacionRecojo(idDonacion);
+      latitud = donacion?.latitud !== null && donacion?.latitud !== undefined ? Number(donacion.latitud) : null;
+      longitud =
+        donacion?.longitud !== null && donacion?.longitud !== undefined ? Number(donacion.longitud) : null;
+    }
+
+    const tipo =
+      normalizarTipo(data.tipo_actividad) ??
+      inferirTipo({ id_campana: idCampana, solicitud_ayuda_id: idSolicitud, id_donacion: idDonacion, es_recoleccion: esRecoleccion });
+
+    await validarAsociacion({
+      tipo,
+      id_campana: idCampana,
+      solicitud_ayuda_id: idSolicitud,
+      id_donacion: idDonacion,
+      es_recoleccion: esRecoleccion,
+    });
+
+    return campanaRepository.crearActividad(
+      {
+        ...data,
+        tipo_actividad: tipo,
+        id_campana: idCampana,
+        solicitud_ayuda_id: idSolicitud,
+        id_donacion: idDonacion,
+        latitud,
+        longitud,
+        es_recoleccion: esRecoleccion,
+      },
+      creadorId
+    );
   },
 
   async actualizarActividad(id: number, data: ActividadActualizarDTO): Promise<Actividad> {
-    await this.obtenerActividadPorId(id);
+    const actual = await this.obtenerActividadPorId(id);
+
     if (data.hora_inicio && data.hora_fin && data.hora_fin <= data.hora_inicio) {
       throw new AppError('La hora de fin debe ser posterior a la hora de inicio', 400);
     }
-    const actualizada = await campanaRepository.actualizarActividad(id, data);
+    if (data.max_voluntarios !== undefined && data.max_voluntarios <= 0) {
+      throw new AppError('El cupo máximo de voluntarios debe ser mayor a 0', 400);
+    }
+
+    const tocaAsociacion =
+      data.tipo_actividad !== undefined ||
+      data.id_campana !== undefined ||
+      data.solicitud_ayuda_id !== undefined ||
+      data.id_donacion !== undefined ||
+      data.es_recoleccion !== undefined ||
+      data.latitud !== undefined ||
+      data.longitud !== undefined;
+
+    if (!tocaAsociacion) {
+      const actualizada = await campanaRepository.actualizarActividad(id, data);
+      if (!actualizada) throw new AppError('Error al actualizar la actividad', 500);
+      return actualizada;
+    }
+
+    const tipo = normalizarTipo(data.tipo_actividad) ?? actual.tipo_actividad;
+    const idCampana =
+      tipo === 'CAMPANA'
+        ? data.id_campana !== undefined
+          ? idOpcional(data.id_campana, 'la campaña')
+          : actual.campanas_asociadas?.[0]?.id_campana ?? null
+        : null;
+    const idSolicitud =
+      tipo === 'SOLICITUD_AYUDA'
+        ? data.solicitud_ayuda_id !== undefined
+          ? idOpcional(data.solicitud_ayuda_id, 'la solicitud de ayuda')
+          : actual.solicitud_ayuda_id
+        : null;
+    const idDonacion =
+      data.id_donacion !== undefined ? idOpcional(data.id_donacion, 'la donación') : actual.id_donacion;
+    const esRecoleccion =
+      data.es_recoleccion !== undefined ? data.es_recoleccion === true : actual.es_recoleccion;
+
+    const latitud = data.latitud !== undefined ? data.latitud : actual.latitud;
+    const longitud = data.longitud !== undefined ? data.longitud : actual.longitud;
+    validarCoordenadas(latitud, longitud);
+
+    await validarAsociacion({
+      tipo,
+      id_campana: idCampana,
+      solicitud_ayuda_id: idSolicitud,
+      id_donacion: idDonacion,
+      es_recoleccion: esRecoleccion,
+    });
+
+    const actualizada = await campanaRepository.actualizarActividad(id, {
+      ...data,
+      tipo_actividad: tipo,
+      // Enviar id_campana explícitamente permite limpiar el vínculo cuando
+      // la actividad deja de pertenecer a una campaña.
+      id_campana: tipo === 'CAMPANA' ? idCampana : null,
+      solicitud_ayuda_id: idSolicitud,
+      id_donacion: idDonacion,
+      latitud,
+      longitud,
+      es_recoleccion: esRecoleccion,
+    });
     if (!actualizada) throw new AppError('Error al actualizar la actividad', 500);
     return actualizada;
   },
@@ -103,6 +349,82 @@ export const campanaService = {
   async eliminarActividad(id: number): Promise<void> {
     const eliminada = await campanaRepository.eliminarActividad(id);
     if (!eliminada) throw new AppError('Actividad no encontrada o no se pudo eliminar', 404);
+  },
+
+  // Fotografías de actividades
+  async listarFotosActividad(idActividad: number): Promise<ActividadFoto[]> {
+    await this.obtenerActividadPorId(idActividad);
+    const fotos = await campanaRepository.listarFotosActividad(idActividad);
+    return fotos.map((f) => ({
+      ...f,
+      url: `/api/campanas/actividades/${idActividad}/fotos/${f.id_foto}`,
+    })) as ActividadFoto[];
+  },
+
+  async registrarFotosActividad(
+    idActividad: number,
+    files: Express.Multer.File[],
+    actorId: number
+  ): Promise<ActividadFoto[]> {
+    await this.obtenerActividadPorId(idActividad);
+    if (!files.length) throw new AppError('Selecciona al menos una fotografía.', 400);
+    if (files.length > 5) throw new AppError('Puedes adjuntar hasta 5 fotografías por operación.', 400);
+
+    const fs = await import('fs/promises');
+    const path = await import('path');
+    const base = path.resolve(process.cwd(), 'storage', 'actividades');
+    await fs.mkdir(base, { recursive: true });
+
+    const guardadas: ActividadFoto[] = [];
+    for (const file of files) {
+      const mimeReal = detectarMimeReal(file.buffer);
+      if (
+        !MIME_PERMITIDOS.includes(mimeReal) ||
+        mimeReal !== file.mimetype ||
+        file.size > 5 * 1024 * 1024
+      ) {
+        throw new AppError('Solo se permiten imágenes JPG, PNG o WEBP válidas de hasta 5 MB.', 400);
+      }
+      const extension = mimeReal === 'image/jpeg' ? '.jpg' : mimeReal === 'image/png' ? '.png' : '.webp';
+      const clave = `${randomUUID()}${extension}`;
+      await fs.writeFile(path.join(base, clave), file.buffer, { flag: 'wx' });
+      const row = await campanaRepository.insertarFotoActividad({
+        id_actividad: idActividad,
+        nombre_original: file.originalname.slice(0, 255),
+        clave_almacenamiento: clave,
+        mime_type: mimeReal,
+        tamanio_bytes: file.size,
+        usuario_id: actorId,
+      });
+      guardadas.push({
+        ...row,
+        url: `/api/campanas/actividades/${idActividad}/fotos/${row.id_foto}`,
+      } as ActividadFoto);
+    }
+    return guardadas;
+  },
+
+  async obtenerFotoActividad(idActividad: number, idFoto: number) {
+    const foto = await campanaRepository.obtenerFotoActividad(idActividad, idFoto);
+    if (!foto) throw new AppError('La fotografía no existe.', 404);
+    const path = await import('path');
+    return {
+      ...foto,
+      ruta: path.resolve(process.cwd(), 'storage', 'actividades', foto.clave_almacenamiento),
+    };
+  },
+
+  async eliminarFotoActividad(idActividad: number, idFoto: number): Promise<void> {
+    const foto = await campanaRepository.obtenerFotoActividad(idActividad, idFoto);
+    if (!foto) throw new AppError('La fotografía no existe.', 404);
+    await campanaRepository.eliminarFotoActividad(idActividad, idFoto);
+    try {
+      const fs = await import('fs/promises');
+      const path = await import('path');
+      await fs.unlink(path.resolve(process.cwd(), 'storage', 'actividades', foto.clave_almacenamiento));
+    } catch {
+      // El archivo pudo eliminarse antes; la fila ya no existe.
+    }
   },
 
   // Participaciones
@@ -122,6 +444,13 @@ export const campanaService = {
     }
     if (act.cupos_disponibles !== undefined && act.cupos_disponibles <= 0) {
       throw new AppError('No hay cupos disponibles en esta actividad', 400);
+    }
+    // Validación: voluntario bloqueado no puede inscribirse
+    const vol = await campanaRepository.obtenerVoluntarioBloqueado(idUsuario);
+    if (vol && vol.bloqueado) {
+      const motivo = vol.motivo_bloqueo || 'sin motivo';
+      const tipo = vol.tipo_bloqueo || 'MANUAL';
+      throw new AppError(`No se puede inscribir a un voluntario bloqueado (${tipo}: ${motivo})`, 403);
     }
     return campanaRepository.inscribirVoluntario(idActividad, idUsuario, observaciones);
   },
@@ -147,6 +476,21 @@ export const campanaService = {
     if (resultado.tipo === 'actividad_cerrada') {
       throw new AppError('No se puede aprobar una solicitud de una actividad o campaña finalizada', 409);
     }
+
+    // Al aprobar un voluntario para una actividad de recolección, se refleja
+    // el mismo voluntario en el recojo de la donación asociada.
+    if (estado === 'Confirmado') {
+      const act = await campanaRepository.obtenerActividadPorId(
+        resultado.participacion.id_actividad
+      );
+      if (act?.es_recoleccion && act.id_donacion) {
+        await campanaRepository.sincronizarVoluntarioRecojo(
+          act.id_donacion,
+          resultado.participacion.id_voluntario
+        );
+      }
+    }
+
     return resultado.participacion;
   },
 
@@ -176,6 +520,13 @@ export const campanaService = {
     if (data.estado && data.estado !== estadoEsperado) {
       throw new AppError('El estado indicado no coincide con el valor de asistencia', 400);
     }
+    // Validación de calificación: solo cuando asistió, y debe ser 1-5
+    if (data.asistio && data.calificacion !== undefined) {
+      if (data.calificacion < 1 || data.calificacion > 5) {
+        throw new AppError('La calificación debe estar entre 1 y 5', 400);
+      }
+      // Se pasará al repositorio; si no asistió, se ignorará la calificación
+    }
     const participacion = await campanaRepository.registrarAsistencia(
       idParticipacion,
       data,
@@ -185,5 +536,99 @@ export const campanaService = {
       throw new AppError('Solo se puede registrar asistencia a una participación aprobada', 409);
     }
     return participacion;
+  },
+
+  /**
+   * Calcula el promedio de calificaciones de un voluntario
+   * basándose en todas sus participaciones donde calificación IS NOT NULL.
+   * @param idUsuario - ID del voluntario
+   * @returns Promedio numérico (0 si no tiene calificaciones, o el promedio redondeado a 2 decimales)
+   */
+  async calcularPromedioCalificaciones(idUsuario: number): Promise<number> {
+    const participaciones = await campanaRepository.listarActividadesPorVoluntario(idUsuario);
+    const calificaciones = participaciones
+      .map((p) => p.calificacion)
+      .filter((c): c is number => c !== null && c !== undefined);
+    if (calificaciones.length === 0) return 0;
+    const suma = calificaciones.reduce((acc, val) => acc + val, 0);
+    return Number((suma / calificaciones.length).toFixed(2));
+  },
+
+  async bloquearVoluntario(idUsuario: number, motivo: string, tipo: 'MANUAL' | 'AUTOMATICO', administradorId: number): Promise<void> {
+    await campanaRepository.bloquearVoluntario(idUsuario, motivo, tipo, administradorId);
+  },
+
+  async desbloquearVoluntario(idUsuario: number, motivo: string, administradorId: number): Promise<void> {
+    await campanaRepository.desbloquearVoluntario(idUsuario, motivo, administradorId);
+  },
+
+  async listarVoluntariosBloqueados(): Promise<ParticipacionItem[]> {
+    return campanaRepository.listarVoluntariosBloqueados();
+  },
+
+  /**
+   * Verifica si un voluntario debe ser bloqueado automáticamente por inasistencias injustificadas.
+   * Después de 3 inasistencias injustificadas, se bloquea al voluntario con tipo AUTOMATICO.
+   * No bloquea si ya está bloqueado manualmente (respeta el bloqueo manual existente).
+   * @param idUsuario - ID del voluntario
+   * @param administradorId - ID del administrador que ejecuta la acción (puede ser null para bloqueo puro)
+   */
+  async verificarBloqueoAutomatico(idUsuario: number, administradorId?: number): Promise<{ bloqueado: boolean; wasBlocked: boolean; reason?: string }> {
+    // Si ya está bloqueado, no hacer nada (respeta bloqueo manual)
+    const yaBloqueado = await campanaRepository.obtenerVoluntarioBloqueado(idUsuario);
+    if (yaBloqueado && yaBloqueado.bloqueado) {
+      return { bloqueado: true, wasBlocked: false, reason: 'Voluntario ya estaba bloqueado' };
+    }
+
+    // Contar inasistencias injustificadas
+    const totalInasistencias = await campanaRepository.contarInasistenciasInjustificadas(idUsuario);
+
+    if (totalInasistencias >= 3) {
+      const motivo = `Bloqueo automático por ${totalInasistencias} inasistencias injustificadas`;
+      const tipo = 'AUTOMATICO';
+
+      // Bloquear al voluntario (siempre con administradorId si es proporcionado)
+      await campanaRepository.bloquearVoluntario(idUsuario, motivo, tipo, administradorId ?? 0);
+
+      // Registrar en historial si es posible
+      try {
+        await campanaRepository.registrarHistorialBloqueo(idUsuario, motivo, tipo, administradorId ?? null);
+      } catch {
+        // Ignorar errores de historial si la tabla no tiene la estructura esperada
+      }
+
+      // Crear notificación persistente de bloqueo automático
+      try {
+        await campanaRepository.crearNotificacion(
+          idUsuario,
+          'bloqueo_automatico',
+          'Voluntario bloqueado automáticamente',
+          motivo,
+          administradorId ?? null
+        );
+      } catch {
+        // Ignorar si la tabla de notificaciones no existe
+      }
+
+      return { bloqueado: true, wasBlocked: true, reason: motivo };
+    }
+
+    return { bloqueado: false, wasBlocked: false, reason: undefined };
+  },
+
+  async crearNotificacion(usuarioId: number, tipo: string, titulo: string, mensaje: string, usuarioCreadorId?: number): Promise<void> {
+    await campanaRepository.crearNotificacion(usuarioId, tipo, titulo, mensaje, usuarioCreadorId ?? null);
+  },
+
+  async obtenerNotificacionesNoLeidas(usuarioId: number): Promise<any[]> {
+    return campanaRepository.obtenerNotificacionesNoLeidas(usuarioId);
+  },
+
+  async marcarNotificacionLeida(idNotificacion: number): Promise<void> {
+    await campanaRepository.marcarNotificacionLeida(idNotificacion);
+  },
+
+  async listarNotificaciones(usuarioId: number, soloNoLeidas: boolean = false): Promise<any[]> {
+    return campanaRepository.listarNotificaciones(usuarioId, soloNoLeidas);
   },
 };
