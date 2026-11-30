@@ -117,6 +117,10 @@ export const obtenerSolicitudesVoluntarios = async (req: Request, res: Response,
 export const revisarSolicitudVoluntario = async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { estado, motivo_rechazo } = req.body;
+    const estadoNormalizado = String(estado || '').toLowerCase().trim();
+    if ((estadoNormalizado === 'rechazado' || estadoNormalizado === 'corregir') && !String(motivo_rechazo || '').trim()) {
+      return res.status(400).json({ error: 'El motivo de rechazo o corrección es obligatorio.' });
+    }
     const resultado = await usuarioService.revisarSolicitudVoluntario(
       req.params.id,
       estado,
@@ -143,6 +147,10 @@ export const obtenerSolicitudesBeneficiarios = async (req: Request, res: Respons
 export const revisarSolicitudBeneficiario = async (req: Request, res: Response, next: NextFunction) => {
   try {
     const { estado, motivo_rechazo } = req.body;
+    const estadoNormalizado = String(estado || '').toLowerCase().trim();
+    if ((estadoNormalizado === 'rechazado' || estadoNormalizado === 'corregir') && !String(motivo_rechazo || '').trim()) {
+      return res.status(400).json({ error: 'El motivo de rechazo o corrección es obligatorio.' });
+    }
     const resultado = await usuarioService.revisarSolicitudBeneficiario(
       req.params.id,
       estado,
@@ -167,8 +175,24 @@ export const postularVoluntario = async (req: Request, res: Response, next: Next
 
 export const postularBeneficiario = async (req: Request, res: Response, next: NextFunction) => {
   try {
-    const resultado = await usuarioService.postularBeneficiario(getUserId(req), req.body);
+    const resultado = await usuarioService.postularBeneficiario(
+      getUserId(req),
+      req.body,
+      (req.files as Express.Multer.File[]) || []
+    );
     res.status(200).json(resultado);
+  } catch (err) {
+    next(err);
+  }
+};
+
+export const descargarDocumentoBeneficiario = async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const documento = await usuarioService.obtenerDocumentoBeneficiario(req.params.id);
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.type(documento.mime);
+    res.attachment(documento.nombre);
+    res.send(documento.contenido);
   } catch (err) {
     next(err);
   }

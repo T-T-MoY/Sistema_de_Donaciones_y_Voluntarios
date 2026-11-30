@@ -201,6 +201,14 @@ export interface HistorialVoluntario {
   fecha_cambio: string;
 }
 
+export interface DocumentoSolicitudBeneficiario {
+  id_documento: number;
+  nombre: string;
+  mime: string;
+  bytes: number;
+  revision: 'Pendiente' | 'Aceptado' | 'Rechazado' | 'Corregir';
+}
+
 export interface SolicitudBeneficiario {
   id_usuario: number;
   nombre: string;
@@ -214,8 +222,9 @@ export interface SolicitudBeneficiario {
   necesidad: string;
   descripcion: string | null;
   fecha_registro: string;
-  estado: 'Pendiente' | 'Verificado' | 'Rechazado';
+  estado: 'Pendiente' | 'Verificado' | 'Rechazado' | 'Corregir';
   revisado_por: number | null;
   nombre_revisor?: string | null;
   motivo_rechazo: string | null;
+  documentos?: DocumentoSolicitudBeneficiario[];
 }

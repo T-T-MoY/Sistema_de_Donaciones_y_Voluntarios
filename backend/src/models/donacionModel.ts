@@ -345,6 +345,8 @@ export interface ReporteDonaciones {
 }
 
 export interface EntregaPendienteItem {
+  cantidad_reservada: number;
+  solicitud_ayuda_id: number | null;
   id_asignacion: number;
   donacion_id: number;
   donacion_codigo: string;

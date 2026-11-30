@@ -291,6 +291,7 @@ export interface DonacionFormValores {
 }
 
 export interface EntregaPendienteItem {
+  cantidad_reservada: number;
   id_asignacion: number;
   donacion_id: number;
   donacion_codigo: string;

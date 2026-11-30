@@ -3,11 +3,21 @@
 // RUTAS: Módulo de Gestión de Campañas y Actividades
 // ============================================================================
 import { Router } from 'express';
+import multer from 'multer';
 import { campanaController as c } from '../controllers/campanaController';
 import {verificarToken,esAdmin,esCoordinadorOAdmin,esCoordinador} from '../middlewares/authMiddleware';
 import { asyncHandler } from '../middlewares/asyncHandler';
 
 const router = Router();
+
+const fotosUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: 5 * 1024 * 1024, files: 5 },
+  fileFilter: (_req, file, cb) => {
+    if (['image/jpeg', 'image/png', 'image/webp'].includes(file.mimetype)) cb(null, true);
+    else cb(new Error('Formato de imagen no permitido.'));
+  },
+});
 
 // --- 1. RUTAS PÚBLICAS (Para landing page, no requieren token) ---
 router.get('/publicas', asyncHandler(c.listarPublicas));
@@ -27,6 +37,19 @@ router.get('/actividades', asyncHandler(c.listarActividades));
 router.get('/actividades/solicitudes', esCoordinadorOAdmin, asyncHandler(c.listarSolicitudesActividades));
 router.patch('/actividades/solicitudes/:idParticipacion(\\d+)', esCoordinadorOAdmin, asyncHandler(c.revisarSolicitudActividad));
 router.get('/actividades/:id(\\d+)', asyncHandler(c.obtenerActividadPorId));
+router.get('/actividades/:id(\\d+)/fotos', asyncHandler(c.listarFotosActividad));
+router.get('/actividades/:id(\\d+)/fotos/:fotoId(\\d+)', asyncHandler(c.verFotoActividad));
+router.post(
+  '/actividades/:id(\\d+)/fotos',
+  esCoordinadorOAdmin,
+  fotosUpload.array('fotos', 5),
+  asyncHandler(c.subirFotosActividad)
+);
+router.delete(
+  '/actividades/:id(\\d+)/fotos/:fotoId(\\d+)',
+  esCoordinadorOAdmin,
+  asyncHandler(c.eliminarFotoActividad)
+);
 router.get('/:id(\\d+)', asyncHandler(c.obtenerPorId));
 router.get('/', asyncHandler(c.listar));
 
@@ -35,6 +58,10 @@ router.get('/actividades/:id(\\d+)/voluntarios',esCoordinador,asyncHandler(c.lis
 
 // Solo coordinador: registrar asistencia
 router.post('/actividades/participaciones/:idParticipacion(\\d+)/asistencia',esCoordinador,asyncHandler(c.registrarAsistencia));
+
+// Bloqueo y desbloqueo de voluntarios (Solo Administrador)
+router.post('/voluntarios/:idUsuario(\\d+)/bloquear', esAdmin, asyncHandler(c.blockarVoluntario));
+router.post('/voluntarios/:idUsuario(\\d+)/desbloquear', esAdmin, asyncHandler(c.desbloquearVoluntario));
 
 // CRUD de Campañas y Actividades (Solo Administrador)
 router.post('/', esAdmin, asyncHandler(c.crear));

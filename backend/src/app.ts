@@ -52,11 +52,21 @@ app.disable('x-powered-by');
 // MIDDLEWARES GLOBALES
 // ============================================================================
 
-const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:5173';
+const frontendOrigins = new Set(
+  (process.env.FRONTEND_URL || 'http://localhost:5173')
+    .split(',')
+    .map((origin) => origin.trim())
+    .filter(Boolean)
+    .concat(['http://localhost:5173', 'http://127.0.0.1:5173'])
+);
 
 app.use(
   cors({
-    origin: frontendUrl,
+    origin: (origin, callback) => {
+      // Permite llamadas sin Origin (curl/PowerShell) y los orígenes locales autorizados.
+      if (!origin || frontendOrigins.has(origin)) return callback(null, true);
+      return callback(new Error(`Origen no permitido por CORS: ${origin}`));
+    },
     methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE'],
     allowedHeaders: ['Content-Type', 'Authorization'],
   })
@@ -82,6 +92,17 @@ app.get('/api/health', (_req: Request, res: Response) => {
     message: 'Backend de Donaciones y Voluntariado funcionando correctamente',
     timestamp: new Date().toISOString(),
   });
+});
+
+app.get('/api/health/db', async (_req: Request, res: Response) => {
+  try {
+    const { pool } = await import('./config/database');
+    const result = await pool.query('SELECT current_database() AS database, NOW() AS server_time');
+    res.status(200).json({ status: 'OK', database: result.rows[0].database, timestamp: result.rows[0].server_time });
+  } catch (err) {
+    console.error('[Health DB] PostgreSQL no disponible:', (err as Error).message);
+    res.status(503).json({ status: 'ERROR', message: 'El backend responde, pero no puede conectarse a PostgreSQL.' });
+  }
 });
 
 // ============================================================================

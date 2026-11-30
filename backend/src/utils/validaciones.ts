@@ -315,7 +315,7 @@ export const ROLES_VALIDOS: RolSistema[] = [
 ];
 
 export const TIPOS_BENEFICIARIO = ['Persona', 'Familia', 'Institucion'];
-export const ESTADOS_BENEFICIARIO = ['Pendiente', 'Verificado', 'Rechazado'];
+export const ESTADOS_BENEFICIARIO = ['Pendiente', 'Verificado', 'Rechazado', 'Corregir'];
 export const NIVELES_ACCESO = ['SUPERADMIN', 'GENERAL'];
 
 /**

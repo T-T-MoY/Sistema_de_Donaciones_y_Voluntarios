@@ -104,6 +104,9 @@ export const formatoFechaHora = (iso: string | null | undefined): string => {
 export const hoyBolivia = (): string =>
   new Date().toLocaleDateString('en-CA', { timeZone: 'America/La_Paz' });
 
+export const redondear2 = (n: number): number =>
+  Math.round(n * 100) / 100;
+
 export const mananaBolivia = (): string => {
   const [a, m, d] = hoyBolivia().split('-').map(Number);
   const f = new Date(Date.UTC(a, m - 1, d + 1));

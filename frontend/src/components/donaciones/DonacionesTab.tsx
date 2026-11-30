@@ -19,6 +19,7 @@ import {
   ETIQUETA_TIPO,
   formatoCantidad,
   formatoFecha,
+  redondear2,
 } from '../../utils/donacionFormat';
 import type {
   CampanaResumen,
@@ -37,6 +38,8 @@ interface Props {
   campanaIdInicial?: number;
   /** Se invoca una vez que el campanaIdInicial fue consumido */
   onCampanaIdConsumido?: () => void;
+  /** Callback invocado cuando el admin/voluntario confirma una recepción física */
+  onConfirmRecepcion?: (donacionId: number, tipo: 'ALIMENTO' | 'MATERIAL' | 'ECONOMICO', pendiente: number, unidad: string | null) => void;
 }
 
 const FILTROS_VACIOS: FiltrosDonacion = {
@@ -62,7 +65,7 @@ const ESTADOS: EstadoDonacion[] = ['REGISTRADA', 'ASIGNADA_PARCIAL', 'ASIGNADA_T
 
 const unidadMostrada = (d: DonacionListaItem): string | null => d.unidad;
 
-const DonacionesTab = ({ rol, campanaIdInicial, onCampanaIdConsumido }: Props) => {
+const DonacionesTab = ({ rol, campanaIdInicial, onCampanaIdConsumido, onConfirmRecepcion }: Props) => {
   const { refreshSession } = useAuth();
   const [borrador, setBorrador] = useState<FiltrosDonacion>(FILTROS_VACIOS);
   const [aplicados, setAplicados] = useState<FiltrosDonacion>(FILTROS_VACIOS);
@@ -377,6 +380,26 @@ const DonacionesTab = ({ rol, campanaIdInicial, onCampanaIdConsumido }: Props) =
                           <td className="px-3 py-3 text-right tabular-nums text-text-muted">{formatoCantidad(d.cantidad_recibida, unidadMostrada(d))}</td>
                           <td className="px-3 py-3 text-right tabular-nums text-text-muted">{d.estado === 'ANULADA' ? '—' : formatoCantidad(Math.max(0, d.cantidad - d.cantidad_recibida), unidadMostrada(d))}</td>
                           <td className="px-3 py-3 text-right tabular-nums text-text-muted">{d.estado === 'ANULADA' ? '—' : formatoCantidad(d.saldo, unidadMostrada(d))}</td>
+                          <td className="px-3 py-3 text-right">
+                            {d.cantidad_recibida < (d.cantidad || 0) && onConfirmRecepcion
+                              ? (
+                                <button
+                                  type="button"
+                                  className={btnPrimario}
+                                  onClick={() => {
+                                    onConfirmRecepcion(
+                                      d.id_donacion,
+                                      d.tipo_donacion as 'ALIMENTO' | 'MATERIAL' | 'ECONOMICO',
+                                      redondear2((d.cantidad || 0) - d.cantidad_recibida),
+                                      d.unidad ?? null
+                                    );
+                                  }}
+                                  title="Confirmar recepción física"
+                                >
+                                  Confirmar recepción
+                                </button>
+                              ) : null}
+                          </td>
                         </>
                       )}
                       {veDonante && (

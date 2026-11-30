@@ -12,6 +12,9 @@
  * ============================================================================
  */
 
+import { useState } from 'react';
+import api from '../../api/client';
+import ConfirmModal from '../../components/ui/ConfirmModal';
 import { useAuth } from '../../context/AuthContext';
 import { useDisponibilidadEquipo } from '../../hooks/useDisponibilidadEquipo';
 import { DIAS_FILTRO } from '../../types/disponibilidadEquipo.types';
@@ -35,6 +38,33 @@ export default function DisponibilidadEquipoPage() {
     seleccionarVoluntario,
     recargar,
   } = useDisponibilidadEquipo();
+
+  // Baja de voluntarios (Sprint 6): el motivo es obligatorio y se notifica al voluntario y a los administradores
+  const [bajaAbierta, setBajaAbierta] = useState(false);
+  const [motivoBaja, setMotivoBaja] = useState('');
+  const [bajaEnCurso, setBajaEnCurso] = useState(false);
+  const [bajaMensaje, setBajaMensaje] = useState<{ tipo: 'ok' | 'error'; texto: string } | null>(null);
+
+  const confirmarBaja = async () => {
+    if (!voluntarioSeleccionado) return;
+    if (motivoBaja.trim().length < 5) {
+      setBajaMensaje({ tipo: 'error', texto: 'Indica el motivo de la baja (mínimo 5 caracteres).' });
+      return;
+    }
+    setBajaEnCurso(true);
+    try {
+      const r = await api.post(`/sprint6/voluntarios/${voluntarioSeleccionado.id_usuario}/baja`, { motivo: motivoBaja.trim() });
+      setBajaMensaje({ tipo: 'ok', texto: r.data?.mensaje || 'Voluntario dado de baja.' });
+      setBajaAbierta(false);
+      setMotivoBaja('');
+      await recargar();
+    } catch (e: any) {
+      setBajaMensaje({ tipo: 'error', texto: e.response?.data?.error || 'No se pudo dar de baja al voluntario.' });
+      setBajaAbierta(false);
+    } finally {
+      setBajaEnCurso(false);
+    }
+  };
 
   // Validación de rol: Coordinador o Administrador
   const rolesUsuario = [
@@ -201,7 +231,26 @@ export default function DisponibilidadEquipoPage() {
           </div>
 
           {/* Calendario time-grid compacto y estético: 5 columnas de ancho, fijo al hacer scroll */}
-          <div className="lg:col-span-5 lg:sticky lg:top-6">
+          <div className="lg:col-span-5 lg:sticky lg:top-6 space-y-4">
+            {voluntarioSeleccionado && String(voluntarioSeleccionado.estado_voluntario) === 'Aprobado' && (
+              <div className="flex items-center justify-between gap-3 rounded-2xl border border-border bg-surface-elevated p-4 shadow-soft">
+                <p className="text-sm text-text">
+                  <span className="font-bold">{voluntarioSeleccionado.nombre} {voluntarioSeleccionado.apellido}</span>
+                </p>
+                <button
+                  type="button"
+                  onClick={() => { setBajaMensaje(null); setMotivoBaja(''); setBajaAbierta(true); }}
+                  className="press rounded-xl border border-error/40 bg-error-soft px-3 py-2 text-xs font-bold text-error"
+                >
+                  Dar de baja
+                </button>
+              </div>
+            )}
+            {bajaMensaje && (
+              <p role="status" className={`rounded-xl border p-3 text-sm ${bajaMensaje.tipo === 'ok' ? 'border-success/30 bg-success-soft text-success' : 'border-error/30 bg-error-soft text-error'}`}>
+                {bajaMensaje.texto}
+              </p>
+            )}
             <CalendarioSemanalVoluntario
               voluntario={voluntarioSeleccionado}
               filtroDia={filtroDia}
@@ -209,6 +258,17 @@ export default function DisponibilidadEquipoPage() {
           </div>
         </div>
       )}
+    <ConfirmModal
+        isOpen={bajaAbierta}
+        titulo="Dar de baja al voluntario"
+        mensaje={`¿Dar de baja a ${voluntarioSeleccionado?.nombre ?? ''} ${voluntarioSeleccionado?.apellido ?? ''}? Se cancelarán sus inscripciones futuras y se le notificará a él y a los administradores.`}
+        textoConfirmar="Dar de baja"
+        variante="peligro"
+        cargando={bajaEnCurso}
+        campoTexto={{ etiqueta: 'Motivo de la baja', valor: motivoBaja, onChange: setMotivoBaja, placeholder: 'Describe el motivo', requerido: true }}
+        onConfirm={() => void confirmarBaja()}
+        onCancel={() => setBajaAbierta(false)}
+      />
     </div>
   );
 }
