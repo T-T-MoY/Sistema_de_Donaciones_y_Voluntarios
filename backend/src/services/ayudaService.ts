@@ -7,6 +7,7 @@ import { ayudaRepository as repo } from '../repositories/ayudaRepository';
 import type { ActorAyuda } from '../models/ayudaModel';
 import { TIPOS_AYUDA } from '../models/ayudaModel';
 import { AppError } from '../utils/AppError';
+import { notificacionService } from './notificacionService';
 import {
   objeto,
   texto,
@@ -326,6 +327,19 @@ export const ayudaService = {
       }
       return repo.crearSolicitud(c, d, a.id);
     });
+    if (id === null) {
+      const benefNombre = await notificacionService.nombreUsuario(a.id);
+      void notificacionService.notificarRoles(
+        { admins: true, coordinadores: true, excluirUsuarioId: a.id },
+        {
+          tipo: 'NUEVA_SOLICITUD_AYUDA',
+          titulo: 'Nueva solicitud de ayuda registrada',
+          mensaje: `${benefNombre} registró una solicitud de ayuda (${String(b.tipo_ayuda || 'General')}, prioridad ${String(b.prioridad || 'Media')}).`,
+          entidad: 'solicitud_ayuda',
+          idEntidad: sid,
+        }
+      );
+    }
     return this.detalleSolicitud(a, sid);
   },
   async evaluar(a: ActorAyuda, id: unknown, body: unknown) {
@@ -349,8 +363,10 @@ export const ayudaService = {
         'Confirma que revisaste y evaluaste la solicitud.',
         400,
       );
+    let beneficiarioIdNotif: number | null = null;
     await repo.transaccion(async (c) => {
       const s = existe(await repo.solicitud(sid, c));
+      beneficiarioIdNotif = s.beneficiario_usuario_id;
       pendiente(s.estado);
       mismaVersion(s.version, b.version);
       if (s.beneficiario_usuario_id === a.id)
@@ -389,6 +405,19 @@ export const ayudaService = {
       }
       await repo.evaluar(c, sid, a.id, estado, observaciones);
     });
+    if (beneficiarioIdNotif && (estado === 'Aprobada' || estado === 'Rechazada')) {
+      void notificacionService.notificarUsuarios({
+        destinatarios: [beneficiarioIdNotif],
+        tipo: estado === 'Aprobada' ? 'SOLICITUD_AYUDA_APROBADA' : 'SOLICITUD_AYUDA_RECHAZADA',
+        titulo:
+          estado === 'Aprobada'
+            ? 'Tu solicitud de ayuda fue aprobada'
+            : 'Tu solicitud de ayuda fue rechazada',
+        mensaje: `Tu solicitud de ayuda #${sid} fue ${estado.toLowerCase()}. ${observaciones}`,
+        entidad: 'solicitud_ayuda',
+        idEntidad: sid,
+      });
+    }
     return this.detalleSolicitud(a, sid);
   },
   async apoyos(a: ActorAyuda) {
@@ -454,7 +483,28 @@ export const ayudaService = {
       );
       return id;
     });
-    return this.detalleApoyo(a, id);
+    const detalleAp = await this.detalleApoyo(a, id);
+    if (detalleAp?.beneficiario_usuario_id) {
+      void notificacionService.notificarUsuarios({
+        destinatarios: [Number(detalleAp.beneficiario_usuario_id)],
+        tipo: 'NUEVO_APOYO_AYUDA',
+        titulo: 'Se programó un apoyo para tu solicitud',
+        mensaje: `Se asignó apoyo (${d.tipo_apoyo}) a tu solicitud de ayuda #${sid}.`,
+        entidad: 'apoyo',
+        idEntidad: id,
+      });
+    }
+    if (d.responsable_id && d.responsable_id !== a.id) {
+      void notificacionService.notificarUsuarios({
+        destinatarios: [d.responsable_id],
+        tipo: 'RESPONSABLE_APOYO',
+        titulo: 'Asignación como responsable de entrega',
+        mensaje: `Se te asignó como responsable del apoyo #${id} (${d.tipo_apoyo}).`,
+        entidad: 'apoyo',
+        idEntidad: id,
+      });
+    }
+    return detalleAp;
   },
   async actualizarApoyo(a: ActorAyuda, id: unknown, body: unknown) {
     admin(a);
@@ -532,7 +582,18 @@ export const ayudaService = {
         `${estado === actual.estado ? 'Apoyo actualizado' : estado === 'Preparada' ? 'Entrega preparada' : 'Entrega confirmada'}. ${d.descripcion}${entrega ? ' Fecha real: ' + entrega : ''}`,
       );
     });
-    return this.detalleApoyo(a, aid);
+    const detalleActualizado = await this.detalleApoyo(a, aid);
+    if (detalleActualizado?.beneficiario_usuario_id) {
+      void notificacionService.notificarUsuarios({
+        destinatarios: [Number(detalleActualizado.beneficiario_usuario_id)],
+        tipo: 'ACTUALIZACION_APOYO',
+        titulo: `Actualización de entrega (${estado})`,
+        mensaje: `El apoyo #${aid} vinculado a tu solicitud pasó a estado "${estado}".`,
+        entidad: 'apoyo',
+        idEntidad: aid,
+      });
+    }
+    return detalleActualizado;
   },
   async adjuntar(a: ActorAyuda, id: unknown, archivos: Express.Multer.File[]) {
     const sid = idPositivo(id);
@@ -653,7 +714,18 @@ export const ayudaService = {
         `${pdf ? 'Constancia escaneada' : 'Evidencia fotográfica'} adjuntada: ${nombre}${detalle ? ' — ' + detalle : ''}`,
       );
     });
-    return this.detalleApoyo(a, aid);
+    const detalleActualizado = await this.detalleApoyo(a, aid);
+    if (detalleActualizado?.beneficiario_usuario_id) {
+      void notificacionService.notificarUsuarios({
+        destinatarios: [Number(detalleActualizado.beneficiario_usuario_id)],
+        tipo: 'EVIDENCIA_APOYO',
+        titulo: 'Evidencia de entrega adjuntada',
+        mensaje: `Se adjuntó un respaldo (${nombre}) al apoyo #${aid} en estado "${detalleActualizado.estado}".`,
+        entidad: 'apoyo',
+        idEntidad: aid,
+      });
+    }
+    return detalleActualizado;
   },
   async verEvidencia(a: ActorAyuda, id: unknown) {
     const f = existe(await repo.evidencia(idPositivo(id)));

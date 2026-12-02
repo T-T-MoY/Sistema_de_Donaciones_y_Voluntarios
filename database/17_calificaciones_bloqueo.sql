@@ -7,13 +7,19 @@
 -- 1. AÑADIR campo calificacion a la tabla participa
 --    Se almacena la calificación 1-5 que el admin/coord entrega tras registrar asistencia.
 --    NULL = aún no calificado. Se evita calificar voluntarios que no asistieron.
-ALTER TABLE participates ADD COLUMN IF NOT EXISTS calificacion SMALLINT;
-ALTER TABLE participates ADD CONSTRAINT chk_participa_calificacion_rango CHECK (calificacion IS NULL OR (calificacion >= 1 AND calificacion <= 5));
+ALTER TABLE participa ADD COLUMN IF NOT EXISTS calificacion SMALLINT;
+ALTER TABLE participa ADD CONSTRAINT chk_participa_calificacion_rango CHECK (calificacion IS NULL OR (calificacion >= 1 AND calificacion <= 5));
 
 -- 7. AÑADIR campo justificada a la tabla participa
 --    TRUE = ausencia justificada, FALSE = ausencia injustificada (por defecto FALSE)
 --    Se utiliza para el bloqueo automático después de 3 inasistencias injustificadas
-ALTER TABLE participates ADD COLUMN IF NOT EXISTS justificada BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE participa ADD COLUMN IF NOT EXISTS justificada BOOLEAN DEFAULT FALSE;
+DO $$
+BEGIN
+  ALTER TABLE participa ALTER COLUMN justificada DROP NOT NULL;
+  ALTER TABLE participa ALTER COLUMN justificada SET DEFAULT FALSE;
+EXCEPTION WHEN OTHERS THEN NULL;
+END $$;
 
 -- 8. TABLA DE NOTIFICACIONES PERSISTENTES
 --    Almacena notificaciones para bloqueo, desbloqueo, aprobación de inscripciones, etc.

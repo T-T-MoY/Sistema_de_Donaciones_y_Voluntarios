@@ -69,16 +69,16 @@ Una plataforma web para gestionar el ciclo completo de la ayuda solidaria:
 
 ### 1.2 Alcance funcional actual
 
-| Módulo                                 | Estado          | Alcance real                                                                                                                   |
-| -------------------------------------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| Autenticación y sesión                 | ✅ Implementado | Registro público, login JWT (8 h), `POST /api/auth/refresh`, recuperación SMTP (1 h), cierre por inactividad (15 min)          |
-| Gestión de usuarios y perfil           | ✅ Implementado | CRUD admin, roles y subtipos, activar/desactivar, borrado lógico, foto en `/uploads/perfiles`, mapa Leaflet para donantes      |
-| Campañas y actividades                 | ✅ Implementado | CRUD de campañas y actividades, secciones públicas en landing, inscripción/desinscripción, control de cupo y asistencia        |
-| Donaciones, inventario y entregas      | ✅ Implementado | Registro propio/presencial, recepciones, trigger automático a `inventario`, fotos privadas, asignaciones, entregas y PDF         |
-| Gestión de voluntarios                 | ✅ Implementado | Solicitudes con historial, disponibilidad personal (`mi-disponibilidad`), disponibilidad del equipo, asistencia y seguimiento  |
-| Beneficiarios y ayudas                 | ✅ Implementado | Fichas, solicitudes de ayuda, evaluaciones, adjuntos (PDF/JPG/PNG), apoyos y evidencias fotográficas de entrega                |
-| Reportes y notificaciones (Sprint 6)   | ✅ Implementado | Reportes filtrados por fechas (donaciones, voluntariado, campañas, solicitudes), exportación CSV, envío y cola de correo cada 30 s, avisos internos y baja de voluntarios  |
-| Dashboard                              | 🟡 Mixto        | Postulaciones de rol, bandejas de revisión y accesos directos a todos los módulos; tarjetas KPI de resumen aún son referenciales |
+| Módulo                               | Estado          | Alcance real                                                                                                                                                              |
+| ------------------------------------ | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Autenticación y sesión               | ✅ Implementado | Registro público, login JWT (8 h), `POST /api/auth/refresh`, recuperación SMTP (1 h), cierre por inactividad (15 min)                                                     |
+| Gestión de usuarios y perfil         | ✅ Implementado | CRUD admin, roles y subtipos, activar/desactivar, borrado lógico, foto en `/uploads/perfiles`, mapa Leaflet para donantes                                                 |
+| Campañas y actividades               | ✅ Implementado | CRUD de campañas y actividades, secciones públicas en landing, inscripción/desinscripción, control de cupo y asistencia                                                   |
+| Donaciones, inventario y entregas    | ✅ Implementado | Registro propio/presencial, recepciones, trigger automático a `inventario`, fotos privadas, asignaciones, entregas y PDF                                                  |
+| Gestión de voluntarios               | ✅ Implementado | Solicitudes con historial, disponibilidad personal (`mi-disponibilidad`), disponibilidad del equipo, asistencia y seguimiento                                             |
+| Beneficiarios y ayudas               | ✅ Implementado | Fichas, solicitudes de ayuda, evaluaciones, adjuntos (PDF/JPG/PNG), apoyos y evidencias fotográficas de entrega                                                           |
+| Reportes y notificaciones (Sprint 6) | ✅ Implementado | Reportes filtrados por fechas (donaciones, voluntariado, campañas, solicitudes), exportación CSV, envío y cola de correo cada 30 s, avisos internos y baja de voluntarios |
+| Dashboard                            | 🟡 Mixto        | Postulaciones de rol, bandejas de revisión y accesos directos a todos los módulos; tarjetas KPI de resumen aún son referenciales                                          |
 
 ### 1.3 Principios de diseño del sistema
 
@@ -223,7 +223,7 @@ El sistema posee cuatro subtipos en BD (`administrador`, `beneficiario`, `donant
 | Voluntarios: mi disponibilidad                             |    —    |    —    |     ✅     |     ✅      |      —       |       —       |
 | Voluntarios: disponibilidad del equipo                     |    —    |    —    |     —      |     ✅      |      —       |      ✅       |
 | Voluntarios: seguimiento general                           |    —    |    —    |     —      |      —      |      —       |      ✅       |
-| Beneficios y ayudas (fichas, solicitudes, apoyos)          |    —    |   ✅*   |    ✅*     |     ✅*     |     ✅*      |      ✅       |
+| Beneficios y ayudas (fichas, solicitudes, apoyos)          |    —    |  ✅\*   |    ✅\*    |    ✅\*     |     ✅\*     |      ✅       |
 | Evidencias fotográficas de entrega (subir)                 |    —    |    —    |     —      |      —      |      —       |      ✅       |
 | Reportes (consulta propia o global según rol)              |    —    |   ✅    |     ✅     |     ✅      |      ✅      |      ✅       |
 | Notificaciones por correo (crear, programar, reintentar)   |    —    |    —    |     —      |     ✅      |      —       |      ✅       |
@@ -324,21 +324,21 @@ flowchart TB
 
 ### 6.2 Frontend
 
-| Tecnología          | Versión | Uso                                    |
-| ------------------- | ------- | -------------------------------------- |
-| React               | 18.2    | UI                                     |
-| Vite                | 8.2     | Bundler y dev server                   |
-| TypeScript          | 5.4     | Tipado estricto                        |
-| React Router        | 7.18    | Ruteo SPA                              |
-| Axios               | 1.6     | Cliente HTTP e interceptores           |
-| Tailwind CSS        | 4.3     | Estilos mediante `@theme` y utilidades |
-| `@tailwindcss/vite` | 4.3     | Plugin oficial, sin PostCSS            |
-| `jwt-decode`        | 4.0     | Lectura del payload JWT en cliente     |
-| `leaflet` / `react-leaflet` | 1.9 / 4.2 | Mapas de ubicación de donantes   |
-| `jspdf` + `html2canvas` | 4.2 / 1.4 | Comprobantes y exportaciones PDF |
-| `xlsx`              | 0.18    | Exportación de reportes                |
-| `@nivo/pie` / `@nivo/heatmap` | 0.99 | Visualizaciones estadísticas     |
-| `vite-plugin-svgr`  | 5.2     | Importar SVG como componente React     |
+| Tecnología                    | Versión   | Uso                                    |
+| ----------------------------- | --------- | -------------------------------------- |
+| React                         | 18.2      | UI                                     |
+| Vite                          | 8.2       | Bundler y dev server                   |
+| TypeScript                    | 5.4       | Tipado estricto                        |
+| React Router                  | 7.18      | Ruteo SPA                              |
+| Axios                         | 1.6       | Cliente HTTP e interceptores           |
+| Tailwind CSS                  | 4.3       | Estilos mediante `@theme` y utilidades |
+| `@tailwindcss/vite`           | 4.3       | Plugin oficial, sin PostCSS            |
+| `jwt-decode`                  | 4.0       | Lectura del payload JWT en cliente     |
+| `leaflet` / `react-leaflet`   | 1.9 / 4.2 | Mapas de ubicación de donantes         |
+| `jspdf` + `html2canvas`       | 4.2 / 1.4 | Comprobantes y exportaciones PDF       |
+| `xlsx`                        | 0.18      | Exportación de reportes                |
+| `@nivo/pie` / `@nivo/heatmap` | 0.99      | Visualizaciones estadísticas           |
+| `vite-plugin-svgr`            | 5.2       | Importar SVG como componente React     |
 
 ### 6.3 Infraestructura y calidad
 
@@ -438,19 +438,19 @@ Los scripts en `database/` se ejecutan alfabéticamente cuando PostgreSQL inicia
 
 En bases de datos existentes, aplicar los nuevos scripts de migración manualmente; los scripts de inicialización no se vuelven a ejecutar sobre un volumen ya creado. Para solicitudes de participación en actividades, ejecutar `database/08_solicitudes_actividades.sql`. Para el Sprint 6, seguir su [guía](docs/SPRINT_6_NOTIFICACIONES_REPORTES.md).
 
-| Script                                        | Contenido principal                                                                                      |
-| --------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| `01_schema.sql`                               | Núcleo de Usuarios (5 tablas), Donaciones/Inventario (11 tablas + 3 triggers), Campañas/Actividades (4 tablas + 2 triggers) |
-| `02_inserts.sql`                              | 17 usuarios, catálogos (`unidad_medida`, `donacion_categoria`), 8 campañas, 8 donaciones, recepciones, asignaciones y actividades |
-| `03_gestion_voluntarios.sql`                  | `disponibilidad_voluntario`, `historial_voluntario`                                                      |
-| `04_beneficiarios_ayudas.sql`                 | `beneficiario_ayuda_ficha`, `solicitud_ayuda`, `evaluacion_ayuda`, `apoya_a`, `apoyo_historial`, `solicitud_ayuda_adjunto` |
-| `04_historial_solicitudes_voluntarios.sql`    | Trigger `trg_historial_voluntario_estado` sobre cambios de estado en `voluntario`                        |
-| `04_inserts_gestion_voluntarios.sql`          | Horarios iniciales de disponibilidad para voluntarios de prueba                                          |
-| `05_evidencias_entrega.sql`                   | `apoyo_evidencia`                                                                                        |
-| `06_entregas_beneficiarios.sql`               | `entrega_donacion`, ajustes a `inventario_destino` y función `fn_controlar_salida_inventario`            |
-| `08_solicitudes_actividades.sql`              | Estados de solicitud para participación en actividades y control de cupos al aprobarlas                 |
-| `11_z_aplicar_migraciones.sql`                | Ejecuta las migraciones que necesitan los datos de ejemplo 12 y 13                                       |
-| `15_sprint6_notificaciones_bajas_reportes.sql` | `notificacion_usuario`, `voluntario_baja`, disparadores de avisos y funciones de baja y reportes        |
+| Script                                         | Contenido principal                                                                                                               |
+| ---------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `01_schema.sql`                                | Núcleo de Usuarios (5 tablas), Donaciones/Inventario (11 tablas + 3 triggers), Campañas/Actividades (4 tablas + 2 triggers)       |
+| `02_inserts.sql`                               | 17 usuarios, catálogos (`unidad_medida`, `donacion_categoria`), 8 campañas, 8 donaciones, recepciones, asignaciones y actividades |
+| `03_gestion_voluntarios.sql`                   | `disponibilidad_voluntario`, `historial_voluntario`                                                                               |
+| `04_beneficiarios_ayudas.sql`                  | `beneficiario_ayuda_ficha`, `solicitud_ayuda`, `evaluacion_ayuda`, `apoya_a`, `apoyo_historial`, `solicitud_ayuda_adjunto`        |
+| `04_historial_solicitudes_voluntarios.sql`     | Trigger `trg_historial_voluntario_estado` sobre cambios de estado en `voluntario`                                                 |
+| `04_inserts_gestion_voluntarios.sql`           | Horarios iniciales de disponibilidad para voluntarios de prueba                                                                   |
+| `05_evidencias_entrega.sql`                    | `apoyo_evidencia`                                                                                                                 |
+| `06_entregas_beneficiarios.sql`                | `entrega_donacion`, ajustes a `inventario_destino` y función `fn_controlar_salida_inventario`                                     |
+| `08_solicitudes_actividades.sql`               | Estados de solicitud para participación en actividades y control de cupos al aprobarlas                                           |
+| `11_z_aplicar_migraciones.sql`                 | Ejecuta las migraciones que necesitan los datos de ejemplo 12 y 13                                                                |
+| `15_sprint6_notificaciones_bajas_reportes.sql` | `notificacion_usuario`, `voluntario_baja`, disparadores de avisos y funciones de baja y reportes                                  |
 
 ### 8.2 Tablas y triggers principales
 
@@ -517,126 +517,126 @@ Base URL local: `http://localhost:4000/api`. Todas las rutas protegidas requiere
 
 ### 10.1 Salud y Autenticación (`/api/health`, `/api/auth`)
 
-| Método | Ruta                               | Auth | Rol | Descripción                                            |
-| ------ | ---------------------------------- | :--: | :-: | ------------------------------------------------------ |
-| `GET`  | `/api/health`                      |  No  |  —  | Estado del backend                                     |
-| `POST` | `/api/auth/registrar`              |  No  |  —  | Registro público (Donante, Beneficiario o Voluntario)  |
-| `POST` | `/api/auth/login`                  |  No  |  —  | Inicia sesión y devuelve JWT                           |
-| `POST` | `/api/auth/refresh`                |  Sí  | Todos | Renueva el JWT de la sesión actual                   |
-| `POST` | `/api/auth/solicitar-recuperacion` |  No  |  —  | Envía correo con enlace de recuperación (token 1 h)    |
-| `GET`  | `/api/auth/validar-token/:token`   |  No  |  —  | Valida token de recuperación                           |
-| `POST` | `/api/auth/reset-password`         |  No  |  —  | Restablece contraseña usando el token                  |
+| Método | Ruta                               | Auth |  Rol  | Descripción                                           |
+| ------ | ---------------------------------- | :--: | :---: | ----------------------------------------------------- |
+| `GET`  | `/api/health`                      |  No  |   —   | Estado del backend                                    |
+| `POST` | `/api/auth/registrar`              |  No  |   —   | Registro público (Donante, Beneficiario o Voluntario) |
+| `POST` | `/api/auth/login`                  |  No  |   —   | Inicia sesión y devuelve JWT                          |
+| `POST` | `/api/auth/refresh`                |  Sí  | Todos | Renueva el JWT de la sesión actual                    |
+| `POST` | `/api/auth/solicitar-recuperacion` |  No  |   —   | Envía correo con enlace de recuperación (token 1 h)   |
+| `GET`  | `/api/auth/validar-token/:token`   |  No  |   —   | Valida token de recuperación                          |
+| `POST` | `/api/auth/reset-password`         |  No  |   —   | Restablece contraseña usando el token                 |
 
 ### 10.2 Usuarios y Perfil (`/api/usuarios`)
 
-| Método   | Ruta                                          | Auth | Rol                 | Descripción                                      |
-| -------- | --------------------------------------------- | :--: | ------------------- | ------------------------------------------------ |
-| `GET`    | `/api/usuarios/perfil`                        |  Sí  | Todos               | Perfil propio                                    |
-| `PUT`    | `/api/usuarios/perfil`                        |  Sí  | Todos               | Actualiza perfil y foto (`multipart/form-data`)  |
-| `GET`    | `/api/usuarios/ubicaciones`                   |  Sí  | Todos               | Lista donantes con coordenadas guardadas         |
+| Método   | Ruta                                          | Auth | Rol                 | Descripción                                        |
+| -------- | --------------------------------------------- | :--: | ------------------- | -------------------------------------------------- |
+| `GET`    | `/api/usuarios/perfil`                        |  Sí  | Todos               | Perfil propio                                      |
+| `PUT`    | `/api/usuarios/perfil`                        |  Sí  | Todos               | Actualiza perfil y foto (`multipart/form-data`)    |
+| `GET`    | `/api/usuarios/ubicaciones`                   |  Sí  | Todos               | Lista donantes con coordenadas guardadas           |
 | `POST`   | `/api/usuarios/mi-ubicacion`                  |  Sí  | Todos               | Guarda coordenadas propias (`latitud`, `longitud`) |
-| `POST`   | `/api/usuarios/postular/voluntario`           |  Sí  | Todos               | Envía/actualiza postulación a voluntario         |
-| `POST`   | `/api/usuarios/postular/beneficiario`         |  Sí  | Todos               | Envía/actualiza postulación a beneficiario       |
-| `GET`    | `/api/usuarios/solicitudes/voluntarios`       |  Sí  | Coordinador / Admin | Lista solicitudes de voluntariado                |
-| `PATCH`  | `/api/usuarios/solicitudes/voluntarios/:id`   |  Sí  | Coordinador / Admin | Aprueba o rechaza solicitud de voluntariado      |
-| `GET`    | `/api/usuarios/solicitudes/beneficiarios`     |  Sí  | Admin               | Lista solicitudes de beneficiario                |
-| `PATCH`  | `/api/usuarios/solicitudes/beneficiarios/:id` |  Sí  | Admin               | Verifica o rechaza solicitud de beneficiario     |
-| `GET`    | `/api/usuarios`                               |  Sí  | Admin               | Lista usuarios no eliminados                     |
-| `POST`   | `/api/usuarios`                               |  Sí  | Admin               | Crea usuario con cualquier rol                   |
-| `GET`    | `/api/usuarios/:id`                           |  Sí  | Admin               | Detalle completo de usuario                      |
-| `PUT`    | `/api/usuarios/:id`                           |  Sí  | Admin               | Actualiza usuario                                |
-| `PUT`    | `/api/usuarios/estado/:id`                    |  Sí  | Admin               | Cambia estado (`Activo` / `Inactivo`)            |
-| `DELETE` | `/api/usuarios/:id`                           |  Sí  | Admin               | Borrado lógico (`Eliminado`)                     |
+| `POST`   | `/api/usuarios/postular/voluntario`           |  Sí  | Todos               | Envía/actualiza postulación a voluntario           |
+| `POST`   | `/api/usuarios/postular/beneficiario`         |  Sí  | Todos               | Envía/actualiza postulación a beneficiario         |
+| `GET`    | `/api/usuarios/solicitudes/voluntarios`       |  Sí  | Coordinador / Admin | Lista solicitudes de voluntariado                  |
+| `PATCH`  | `/api/usuarios/solicitudes/voluntarios/:id`   |  Sí  | Coordinador / Admin | Aprueba o rechaza solicitud de voluntariado        |
+| `GET`    | `/api/usuarios/solicitudes/beneficiarios`     |  Sí  | Admin               | Lista solicitudes de beneficiario                  |
+| `PATCH`  | `/api/usuarios/solicitudes/beneficiarios/:id` |  Sí  | Admin               | Verifica o rechaza solicitud de beneficiario       |
+| `GET`    | `/api/usuarios`                               |  Sí  | Admin               | Lista usuarios no eliminados                       |
+| `POST`   | `/api/usuarios`                               |  Sí  | Admin               | Crea usuario con cualquier rol                     |
+| `GET`    | `/api/usuarios/:id`                           |  Sí  | Admin               | Detalle completo de usuario                        |
+| `PUT`    | `/api/usuarios/:id`                           |  Sí  | Admin               | Actualiza usuario                                  |
+| `PUT`    | `/api/usuarios/estado/:id`                    |  Sí  | Admin               | Cambia estado (`Activo` / `Inactivo`)              |
+| `DELETE` | `/api/usuarios/:id`                           |  Sí  | Admin               | Borrado lógico (`Eliminado`)                       |
 
 ### 10.3 Campañas y Actividades (`/api/campanas`)
 
-| Método   | Ruta                                                               | Auth | Rol                 | Descripción                                       |
-| -------- | ------------------------------------------------------------------ | :--: | ------------------- | ------------------------------------------------- |
-| `GET`    | `/api/campanas/publicas`                                           |  No  | —                   | Lista campañas públicas para landing              |
-| `GET`    | `/api/campanas/publicas/actividades`                               |  No  | —                   | Lista actividades públicas para landing           |
-| `GET`    | `/api/campanas/publicas/:id`                                       |  No  | —                   | Detalle público de campaña                        |
-| `GET`    | `/api/campanas` · `GET /api/campanas/:id`                          |  Sí  | Todos               | Lista y detalle de campañas                       |
-| `GET`    | `/api/campanas/actividades` · `GET /api/campanas/actividades/:id`  |  Sí  | Todos               | Lista y detalle de actividades                    |
-| `GET`    | `/api/campanas/mis-actividades`                                    |  Sí  | Todos               | Actividades en las que participa el usuario       |
-| `POST`   | `/api/campanas/actividades/:id/inscribirse`                        |  Sí  | Todos               | Inscripción a una actividad                       |
-| `POST`   | `/api/campanas/actividades/:id/desinscribirse`                     |  Sí  | Todos               | Desinscripción de una actividad                   |
-| `GET`    | `/api/campanas/actividades/:id/voluntarios`                        |  Sí  | Coordinador         | Lista voluntarios inscritos en la actividad       |
-| `POST`   | `/api/campanas/actividades/participaciones/:idParticipacion/asistencia` | Sí | Coordinador      | Registra asistencia y horas acreditadas           |
-| `POST`   | `/api/campanas` · `PUT /:id` · `DELETE /:id`                       |  Sí  | Admin               | CRUD de campañas                                  |
-| `POST`   | `/api/campanas/actividades` · `PUT` · `DELETE`                     |  Sí  | Admin               | CRUD de actividades                               |
+| Método | Ruta                                                                    | Auth | Rol         | Descripción                                 |
+| ------ | ----------------------------------------------------------------------- | :--: | ----------- | ------------------------------------------- |
+| `GET`  | `/api/campanas/publicas`                                                |  No  | —           | Lista campañas públicas para landing        |
+| `GET`  | `/api/campanas/publicas/actividades`                                    |  No  | —           | Lista actividades públicas para landing     |
+| `GET`  | `/api/campanas/publicas/:id`                                            |  No  | —           | Detalle público de campaña                  |
+| `GET`  | `/api/campanas` · `GET /api/campanas/:id`                               |  Sí  | Todos       | Lista y detalle de campañas                 |
+| `GET`  | `/api/campanas/actividades` · `GET /api/campanas/actividades/:id`       |  Sí  | Todos       | Lista y detalle de actividades              |
+| `GET`  | `/api/campanas/mis-actividades`                                         |  Sí  | Todos       | Actividades en las que participa el usuario |
+| `POST` | `/api/campanas/actividades/:id/inscribirse`                             |  Sí  | Todos       | Inscripción a una actividad                 |
+| `POST` | `/api/campanas/actividades/:id/desinscribirse`                          |  Sí  | Todos       | Desinscripción de una actividad             |
+| `GET`  | `/api/campanas/actividades/:id/voluntarios`                             |  Sí  | Coordinador | Lista voluntarios inscritos en la actividad |
+| `POST` | `/api/campanas/actividades/participaciones/:idParticipacion/asistencia` |  Sí  | Coordinador | Registra asistencia y horas acreditadas     |
+| `POST` | `/api/campanas` · `PUT /:id` · `DELETE /:id`                            |  Sí  | Admin       | CRUD de campañas                            |
+| `POST` | `/api/campanas/actividades` · `PUT` · `DELETE`                          |  Sí  | Admin       | CRUD de actividades                         |
 
 ### 10.4 Donaciones, Inventario y Entregas (`/api/donaciones`)
 
-| Método  | Ruta                                                  | Auth | Rol                              | Descripción                                   |
-| ------- | ----------------------------------------------------- | :--: | -------------------------------- | --------------------------------------------- |
-| `GET`   | `/api/donaciones/catalogos`                           |  Sí  | Admin, Donante, Voluntario       | Unidades de medida y categorías               |
-| `GET`   | `/api/donaciones/campanas-activas`                    |  Sí  | Admin, Donante, Voluntario       | Campañas activas para asociar donación        |
-| `GET`   | `/api/donaciones/donantes/buscar`                     |  Sí  | Admin, Voluntario                | Búsqueda de donantes para registro presencial |
-| `POST`  | `/api/donaciones`                                     |  Sí  | Autenticado                      | Registra donación propia                      |
-| `POST`  | `/api/donaciones/presencial`                          |  Sí  | Admin, Voluntario                | Registra donación presencial                  |
-| `GET`   | `/api/donaciones` · `GET /api/donaciones/:id`         |  Sí  | Admin, Donante, Voluntario, Beneficiario | Lista y detalle según permisos        |
-| `PATCH` | `/api/donaciones/:id`                                 |  Sí  | Admin                            | Modifica datos de donación                    |
-| `POST`  | `/api/donaciones/:id/anular`                          |  Sí  | Admin                            | Anula donación                                |
-| `POST`  | `/api/donaciones/:id/recepciones`                     |  Sí  | Admin                            | Registra recepción (ingresa bienes a inventario) |
-| `GET`   | `/api/donaciones/:id/fotos` · `GET /:id/fotos/:fotoId`|  Sí  | Admin, Donante, Voluntario, Beneficiario | Lista y descarga fotos privadas       |
-| `POST`  | `/api/donaciones/:id/fotos`                           |  Sí  | Admin, Donante, Voluntario       | Sube hasta 5 fotos (5 MB c/u)                 |
-| `GET`   | `/api/donaciones/inventario`                          |  Sí  | Admin                            | Consulta existencias en inventario            |
-| `GET`   | `/api/donaciones/beneficiarios-asignables`            |  Sí  | Admin                            | Beneficiarios aptos para asignación           |
-| `GET`   | `/api/donaciones/asignables` · `GET /asignaciones`    |  Sí  | Admin                            | Donaciones asignables y asignaciones activas  |
-| `POST`  | `/api/donaciones/:id/asignaciones`                    |  Sí  | Admin                            | Asigna donación a beneficiario/solicitud      |
-| `POST`  | `/api/donaciones/asignaciones/:idAsignacion/cancelar` |  Sí  | Admin                            | Cancela asignación                            |
-| `GET`   | `/api/donaciones/entregas/pendientes` · `GET /entregas`| Sí  | Admin                            | Entregas pendientes e historial               |
-| `POST`  | `/api/donaciones/entregas`                            |  Sí  | Admin                            | Registra entrega física al beneficiario       |
-| `GET`   | `/api/donaciones/:id/auditoria` · `GET /reportes`     |  Sí  | Admin                            | Auditoría de donación y reporte del módulo    |
+| Método  | Ruta                                                    | Auth | Rol                                      | Descripción                                      |
+| ------- | ------------------------------------------------------- | :--: | ---------------------------------------- | ------------------------------------------------ |
+| `GET`   | `/api/donaciones/catalogos`                             |  Sí  | Admin, Donante, Voluntario               | Unidades de medida y categorías                  |
+| `GET`   | `/api/donaciones/campanas-activas`                      |  Sí  | Admin, Donante, Voluntario               | Campañas activas para asociar donación           |
+| `GET`   | `/api/donaciones/donantes/buscar`                       |  Sí  | Admin, Voluntario                        | Búsqueda de donantes para registro presencial    |
+| `POST`  | `/api/donaciones`                                       |  Sí  | Autenticado                              | Registra donación propia                         |
+| `POST`  | `/api/donaciones/presencial`                            |  Sí  | Admin, Voluntario                        | Registra donación presencial                     |
+| `GET`   | `/api/donaciones` · `GET /api/donaciones/:id`           |  Sí  | Admin, Donante, Voluntario, Beneficiario | Lista y detalle según permisos                   |
+| `PATCH` | `/api/donaciones/:id`                                   |  Sí  | Admin                                    | Modifica datos de donación                       |
+| `POST`  | `/api/donaciones/:id/anular`                            |  Sí  | Admin                                    | Anula donación                                   |
+| `POST`  | `/api/donaciones/:id/recepciones`                       |  Sí  | Admin                                    | Registra recepción (ingresa bienes a inventario) |
+| `GET`   | `/api/donaciones/:id/fotos` · `GET /:id/fotos/:fotoId`  |  Sí  | Admin, Donante, Voluntario, Beneficiario | Lista y descarga fotos privadas                  |
+| `POST`  | `/api/donaciones/:id/fotos`                             |  Sí  | Admin, Donante, Voluntario               | Sube hasta 5 fotos (5 MB c/u)                    |
+| `GET`   | `/api/donaciones/inventario`                            |  Sí  | Admin                                    | Consulta existencias en inventario               |
+| `GET`   | `/api/donaciones/beneficiarios-asignables`              |  Sí  | Admin                                    | Beneficiarios aptos para asignación              |
+| `GET`   | `/api/donaciones/asignables` · `GET /asignaciones`      |  Sí  | Admin                                    | Donaciones asignables y asignaciones activas     |
+| `POST`  | `/api/donaciones/:id/asignaciones`                      |  Sí  | Admin                                    | Asigna donación a beneficiario/solicitud         |
+| `POST`  | `/api/donaciones/asignaciones/:idAsignacion/cancelar`   |  Sí  | Admin                                    | Cancela asignación                               |
+| `GET`   | `/api/donaciones/entregas/pendientes` · `GET /entregas` |  Sí  | Admin                                    | Entregas pendientes e historial                  |
+| `POST`  | `/api/donaciones/entregas`                              |  Sí  | Admin                                    | Registra entrega física al beneficiario          |
+| `GET`   | `/api/donaciones/:id/auditoria` · `GET /reportes`       |  Sí  | Admin                                    | Auditoría de donación y reporte del módulo       |
 
 ### 10.5 Voluntarios y Seguimiento (`/api/voluntarios`, `/api/seguimiento`)
 
-| Método  | Ruta                                                  | Auth | Rol                 | Descripción                                       |
-| ------- | ----------------------------------------------------- | :--: | ------------------- | ------------------------------------------------- |
-| `GET`   | `/api/voluntarios/mi-disponibilidad`                  |  Sí  | Voluntario / Coord. | Lista horarios del voluntario autenticado         |
-| `POST`  | `/api/voluntarios/mi-disponibilidad`                  |  Sí  | Voluntario / Coord. | Crea bloque horario                               |
-| `PUT`   | `/api/voluntarios/mi-disponibilidad/:id`              |  Sí  | Voluntario / Coord. | Edita bloque horario                              |
-| `PATCH` | `/api/voluntarios/mi-disponibilidad/:id/estado`       |  Sí  | Voluntario / Coord. | Activa/desactiva bloque horario                   |
-| `GET`   | `/api/voluntarios/disponibilidad-equipo`              |  Sí  | Coordinador / Admin | Resumen de disponibilidad del equipo              |
-| `GET`   | `/api/voluntarios/disponibilidad-equipo/:id`          |  Sí  | Coordinador / Admin | Horarios de un voluntario                         |
-| `GET`   | `/api/voluntarios/disponibilidad-equipo/:id/actividades` | Sí | Coordinador / Admin | Actividades asignadas a un voluntario             |
-| `GET`   | `/api/voluntarios/solicitudes`                        |  Sí  | Coordinador / Admin | Lista solicitudes de voluntariado                 |
-| `PATCH` | `/api/voluntarios/solicitudes/:id`                    |  Sí  | Coordinador / Admin | Cambia estado de solicitud                        |
-| `GET`   | `/api/seguimiento`                                    |  Sí  | Admin               | Seguimiento general del voluntariado              |
-| `GET`   | `/api/seguimiento/voluntarios/:id/historial`          |  Sí  | Admin               | Historial individual de voluntario                |
-| `GET`   | `/api/seguimiento/filtros/actividades`                |  Sí  | Admin               | Catálogo de actividades para filtro               |
-| `GET`   | `/api/seguimiento/filtros/voluntarios`                |  Sí  | Admin               | Catálogo de voluntarios para filtro               |
+| Método  | Ruta                                                     | Auth | Rol                 | Descripción                               |
+| ------- | -------------------------------------------------------- | :--: | ------------------- | ----------------------------------------- |
+| `GET`   | `/api/voluntarios/mi-disponibilidad`                     |  Sí  | Voluntario / Coord. | Lista horarios del voluntario autenticado |
+| `POST`  | `/api/voluntarios/mi-disponibilidad`                     |  Sí  | Voluntario / Coord. | Crea bloque horario                       |
+| `PUT`   | `/api/voluntarios/mi-disponibilidad/:id`                 |  Sí  | Voluntario / Coord. | Edita bloque horario                      |
+| `PATCH` | `/api/voluntarios/mi-disponibilidad/:id/estado`          |  Sí  | Voluntario / Coord. | Activa/desactiva bloque horario           |
+| `GET`   | `/api/voluntarios/disponibilidad-equipo`                 |  Sí  | Coordinador / Admin | Resumen de disponibilidad del equipo      |
+| `GET`   | `/api/voluntarios/disponibilidad-equipo/:id`             |  Sí  | Coordinador / Admin | Horarios de un voluntario                 |
+| `GET`   | `/api/voluntarios/disponibilidad-equipo/:id/actividades` |  Sí  | Coordinador / Admin | Actividades asignadas a un voluntario     |
+| `GET`   | `/api/voluntarios/solicitudes`                           |  Sí  | Coordinador / Admin | Lista solicitudes de voluntariado         |
+| `PATCH` | `/api/voluntarios/solicitudes/:id`                       |  Sí  | Coordinador / Admin | Cambia estado de solicitud                |
+| `GET`   | `/api/seguimiento`                                       |  Sí  | Admin               | Seguimiento general del voluntariado      |
+| `GET`   | `/api/seguimiento/voluntarios/:id/historial`             |  Sí  | Admin               | Historial individual de voluntario        |
+| `GET`   | `/api/seguimiento/filtros/actividades`                   |  Sí  | Admin               | Catálogo de actividades para filtro       |
+| `GET`   | `/api/seguimiento/filtros/voluntarios`                   |  Sí  | Admin               | Catálogo de voluntarios para filtro       |
 
 ### 10.6 Beneficiarios y Ayudas (`/api/ayudas`)
 
-| Método | Ruta                                     | Auth | Rol                     | Descripción                                      |
-| ------ | ---------------------------------------- | :--: | ----------------------- | ------------------------------------------------ |
-| `GET`  | `/api/ayudas/acceso` · `GET /catalogos`  |  Sí  | Autenticado             | Permisos del actor y catálogos                   |
-| `GET`  | `/api/ayudas/beneficiarios` · `POST` · `PUT /:id` | Sí | Según rol       | Fichas de beneficiario                           |
-| `GET`  | `/api/ayudas/solicitudes` · `POST` · `GET /:id` · `PUT /:id` | Sí | Según rol | Solicitudes de ayuda                   |
-| `POST` | `/api/ayudas/solicitudes/:id/evaluaciones` | Sí | Autorizado              | Registra evaluación de solicitud                 |
-| `POST` | `/api/ayudas/solicitudes/:id/adjuntos`   |  Sí  | Autorizado              | Sube hasta 5 adjuntos (PDF/JPG/PNG, 10 MB c/u)   |
-| `GET`  | `/api/ayudas/adjuntos/:id`               |  Sí  | Autorizado              | Descarga adjunto                                 |
-| `GET`  | `/api/ayudas/apoyos` · `POST` · `GET /:id` · `PUT /:id` | Sí | Según rol     | Gestión de apoyos a beneficiarios                |
-| `POST` | `/api/ayudas/apoyos/:id/evidencias`      |  Sí  | Admin                   | Sube evidencia fotográfica de entrega (5 MB)     |
-| `GET`  | `/api/ayudas/evidencias/:id`             |  Sí  | Autorizado              | Visualiza evidencia de entrega                   |
+| Método | Ruta                                                         | Auth | Rol         | Descripción                                    |
+| ------ | ------------------------------------------------------------ | :--: | ----------- | ---------------------------------------------- |
+| `GET`  | `/api/ayudas/acceso` · `GET /catalogos`                      |  Sí  | Autenticado | Permisos del actor y catálogos                 |
+| `GET`  | `/api/ayudas/beneficiarios` · `POST` · `PUT /:id`            |  Sí  | Según rol   | Fichas de beneficiario                         |
+| `GET`  | `/api/ayudas/solicitudes` · `POST` · `GET /:id` · `PUT /:id` |  Sí  | Según rol   | Solicitudes de ayuda                           |
+| `POST` | `/api/ayudas/solicitudes/:id/evaluaciones`                   |  Sí  | Autorizado  | Registra evaluación de solicitud               |
+| `POST` | `/api/ayudas/solicitudes/:id/adjuntos`                       |  Sí  | Autorizado  | Sube hasta 5 adjuntos (PDF/JPG/PNG, 10 MB c/u) |
+| `GET`  | `/api/ayudas/adjuntos/:id`                                   |  Sí  | Autorizado  | Descarga adjunto                               |
+| `GET`  | `/api/ayudas/apoyos` · `POST` · `GET /:id` · `PUT /:id`      |  Sí  | Según rol   | Gestión de apoyos a beneficiarios              |
+| `POST` | `/api/ayudas/apoyos/:id/evidencias`                          |  Sí  | Admin       | Sube evidencia fotográfica de entrega (5 MB)   |
+| `GET`  | `/api/ayudas/evidencias/:id`                                 |  Sí  | Autorizado  | Visualiza evidencia de entrega                 |
 
 ### 10.7 Reportes y Notificaciones (`/api/sprint6`)
 
-| Método | Ruta                                         | Auth | Rol                 | Descripción                                                    |
-| ------ | -------------------------------------------- | :--: | ------------------- | -------------------------------------------------------------- |
-| `GET`  | `/api/sprint6/reportes`                      |  Sí  | Autenticado         | `?tipo=donaciones\|voluntariado\|campanas\|solicitudes\|voluntarios_baja\|ranking_donantes\|ranking_voluntarios&desde=&hasta=` |
-| `GET`  | `/api/sprint6/destinatarios`                 |  Sí  | Coordinador / Admin | Admin ve activos; Coordinador ve voluntarios aprobados         |
-| `GET`  | `/api/sprint6/notificaciones`                |  Sí  | Coordinador / Admin | Historial de notificaciones enviadas/programadas               |
-| `POST` | `/api/sprint6/notificaciones`                |  Sí  | Coordinador / Admin | Crea envío inmediato o programado (`programadaPara`)           |
-| `POST` | `/api/sprint6/notificaciones/:id/reintentar` |  Sí  | Coordinador / Admin | Reintenta envíos pendientes o fallidos                         |
-| `GET`  | `/api/sprint6/reportes/avanzado`             |  Sí  | Según reporte       | `?reporte=campanas\|donaciones\|donantes\|voluntariado\|voluntarios_baja\|usuarios\|solicitudes&vista=&desde=&hasta=` más sus filtros |
-| `GET`  | `/api/sprint6/reportes/opciones`             |  Sí  | Autenticado         | Listas para los filtros, según el rol |
-| `GET`  | `/api/sprint6/mis-notificaciones`            |  Sí  | Autenticado         | Notificaciones internas propias |
-| `PATCH` | `/api/sprint6/mis-notificaciones/leer-todas` |  Sí  | Autenticado         | Marca todas como leídas |
-| `PATCH` | `/api/sprint6/mis-notificaciones/:id/leer`   |  Sí  | Autenticado         | Marca una como leída |
-| `POST` | `/api/sprint6/voluntarios/:id/baja`          |  Sí  | Coordinador / Admin | Da de baja a un voluntario (`motivo`) |
-| `POST` | `/api/sprint6/voluntarios/:id/reactivar`     |  Sí  | Coordinador / Admin | Reactiva a un voluntario |
+| Método  | Ruta                                         | Auth | Rol                 | Descripción                                                                                                                           |
+| ------- | -------------------------------------------- | :--: | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET`   | `/api/sprint6/reportes`                      |  Sí  | Autenticado         | `?tipo=donaciones\|voluntariado\|campanas\|solicitudes\|voluntarios_baja\|ranking_donantes\|ranking_voluntarios&desde=&hasta=`        |
+| `GET`   | `/api/sprint6/destinatarios`                 |  Sí  | Coordinador / Admin | Admin ve activos; Coordinador ve voluntarios aprobados                                                                                |
+| `GET`   | `/api/sprint6/notificaciones`                |  Sí  | Coordinador / Admin | Historial de notificaciones enviadas/programadas                                                                                      |
+| `POST`  | `/api/sprint6/notificaciones`                |  Sí  | Coordinador / Admin | Crea envío inmediato o programado (`programadaPara`)                                                                                  |
+| `POST`  | `/api/sprint6/notificaciones/:id/reintentar` |  Sí  | Coordinador / Admin | Reintenta envíos pendientes o fallidos                                                                                                |
+| `GET`   | `/api/sprint6/reportes/avanzado`             |  Sí  | Según reporte       | `?reporte=campanas\|donaciones\|donantes\|voluntariado\|voluntarios_baja\|usuarios\|solicitudes&vista=&desde=&hasta=` más sus filtros |
+| `GET`   | `/api/sprint6/reportes/opciones`             |  Sí  | Autenticado         | Listas para los filtros, según el rol                                                                                                 |
+| `GET`   | `/api/sprint6/mis-notificaciones`            |  Sí  | Autenticado         | Notificaciones internas propias                                                                                                       |
+| `PATCH` | `/api/sprint6/mis-notificaciones/leer-todas` |  Sí  | Autenticado         | Marca todas como leídas                                                                                                               |
+| `PATCH` | `/api/sprint6/mis-notificaciones/:id/leer`   |  Sí  | Autenticado         | Marca una como leída                                                                                                                  |
+| `POST`  | `/api/sprint6/voluntarios/:id/baja`          |  Sí  | Coordinador / Admin | Da de baja a un voluntario (`motivo`)                                                                                                 |
+| `POST`  | `/api/sprint6/voluntarios/:id/reactivar`     |  Sí  | Coordinador / Admin | Reactiva a un voluntario                                                                                                              |
 
 ---
 
@@ -645,10 +645,16 @@ Base URL local: `http://localhost:4000/api`. Todas las rutas protegidas requiere
 ### 11.1 Providers y sesión
 
 ```tsx
-<ThemeProvider>          // tema claro/oscuro + localStorage("theme") + meta theme-color
-  <ToastProvider>        // notificaciones globales vía portal
-    <AuthProvider>       // JWT + usuario decodificado + expiración + AFK 15 min
-      <App />            // BrowserRouter y rutas
+<ThemeProvider>
+  {" "}
+  // tema claro/oscuro + localStorage("theme") + meta theme-color
+  <ToastProvider>
+    {" "}
+    // notificaciones globales vía portal
+    <AuthProvider>
+      {" "}
+      // JWT + usuario decodificado + expiración + AFK 15 min
+      <App /> // BrowserRouter y rutas
     </AuthProvider>
   </ToastProvider>
 </ThemeProvider>
@@ -681,28 +687,28 @@ La identidad combina **azul institucional** (`--color-primary`) con **guindo/mag
 
 ## 13. Pantallas y rutas
 
-| Ruta                                | Layout         | Protección                           | Pantalla                                  |
-| ----------------------------------- | -------------- | ------------------------------------ | ----------------------------------------- |
-| `/`                                 | `PublicLayout` | Pública                              | Landing con secciones dinámicas           |
-| `/login`                            | —              | Pública                              | Inicio de sesión                          |
-| `/registro`                         | —              | Pública                              | Registro público                          |
-| `/solicitar-recuperacion`           | —              | Pública                              | Solicitud de recuperación de contraseña   |
-| `/reset-password`                   | —              | Pública (`?token=`)                  | Restablecimiento de contraseña            |
-| `/dashboard`                        | `AppLayout`    | `RutasProtegidas`                    | Panel inicial, postulaciones y bandejas   |
-| `/perfil`                           | `AppLayout`    | `RutasProtegidas`                    | Perfil propio, foto y mapa de ubicación   |
-| `/campanas`                         | `AppLayout`    | `RutasProtegidas`                    | Gestión de campañas y actividades         |
-| `/donaciones`                       | `AppLayout`    | `RutasProtegidas`                    | Donaciones, inventario, asignaciones, entregas y reportes |
-| `/beneficios`                       | `AppLayout`    | `RutasProtegidas`                    | Beneficiarios, solicitudes, apoyos y evidencias |
-| `/reportes`                         | `AppLayout`    | `RutasPorRol` (todos los roles canon.) | Reportes CSV y notificaciones por correo |
-| `/mi-disponibilidad`                | `AppLayout`    | `RutasPorRol` (Voluntario / Coord.)  | Bloques de disponibilidad personal        |
-| `/voluntarios`                      | `AppLayout`    | `VoluntariosLayout`                  | Submódulo de voluntarios (redirige según rol) |
-| `/voluntarios/solicitudes`          | `AppLayout`    | `RutasPorRol` (Admin / Coord.)       | Revisión de solicitudes de voluntariado   |
-| `/voluntarios/seguimiento`          | `AppLayout`    | `RutasPorRol` (Admin)                | Seguimiento general e historial           |
-| `/voluntarios/disponibilidad-equipo`| `AppLayout`    | `RutasPorRol` (Coord.)               | Disponibilidad y actividades del equipo   |
-| `/voluntarios/asistencia`           | `AppLayout`    | `RutasPorRol` (Coord.)               | Registro de asistencia a actividades      |
-| `/voluntarios/mi-disponibilidad`    | `AppLayout`    | `RutasPorRol` (Voluntario / Coord.)  | Horarios personales dentro de voluntarios |
-| `/usuarios`                         | `AppLayout`    | `RutasAdmin`                         | Administración de usuarios                |
-| `*`                                 | —              | —                                    | Redirige a `/`                            |
+| Ruta                                 | Layout         | Protección                             | Pantalla                                                  |
+| ------------------------------------ | -------------- | -------------------------------------- | --------------------------------------------------------- |
+| `/`                                  | `PublicLayout` | Pública                                | Landing con secciones dinámicas                           |
+| `/login`                             | —              | Pública                                | Inicio de sesión                                          |
+| `/registro`                          | —              | Pública                                | Registro público                                          |
+| `/solicitar-recuperacion`            | —              | Pública                                | Solicitud de recuperación de contraseña                   |
+| `/reset-password`                    | —              | Pública (`?token=`)                    | Restablecimiento de contraseña                            |
+| `/dashboard`                         | `AppLayout`    | `RutasProtegidas`                      | Panel inicial, postulaciones y bandejas                   |
+| `/perfil`                            | `AppLayout`    | `RutasProtegidas`                      | Perfil propio, foto y mapa de ubicación                   |
+| `/campanas`                          | `AppLayout`    | `RutasProtegidas`                      | Gestión de campañas y actividades                         |
+| `/donaciones`                        | `AppLayout`    | `RutasProtegidas`                      | Donaciones, inventario, asignaciones, entregas y reportes |
+| `/beneficios`                        | `AppLayout`    | `RutasProtegidas`                      | Beneficiarios, solicitudes, apoyos y evidencias           |
+| `/reportes`                          | `AppLayout`    | `RutasPorRol` (todos los roles canon.) | Reportes CSV y notificaciones por correo                  |
+| `/mi-disponibilidad`                 | `AppLayout`    | `RutasPorRol` (Voluntario / Coord.)    | Bloques de disponibilidad personal                        |
+| `/voluntarios`                       | `AppLayout`    | `VoluntariosLayout`                    | Submódulo de voluntarios (redirige según rol)             |
+| `/voluntarios/solicitudes`           | `AppLayout`    | `RutasPorRol` (Admin / Coord.)         | Revisión de solicitudes de voluntariado                   |
+| `/voluntarios/seguimiento`           | `AppLayout`    | `RutasPorRol` (Admin)                  | Seguimiento general e historial                           |
+| `/voluntarios/disponibilidad-equipo` | `AppLayout`    | `RutasPorRol` (Coord.)                 | Disponibilidad y actividades del equipo                   |
+| `/voluntarios/asistencia`            | `AppLayout`    | `RutasPorRol` (Coord.)                 | Registro de asistencia a actividades                      |
+| `/voluntarios/mi-disponibilidad`     | `AppLayout`    | `RutasPorRol` (Voluntario / Coord.)    | Horarios personales dentro de voluntarios                 |
+| `/usuarios`                          | `AppLayout`    | `RutasAdmin`                           | Administración de usuarios                                |
+| `*`                                  | —              | —                                      | Redirige a `/`                                            |
 
 ---
 
@@ -766,25 +772,25 @@ VITE_API_URL=http://localhost:4000/api
 > [!NOTE]
 > Cargados por `database/02_inserts.sql` (17 usuarios en total). Todas las cuentas de prueba comparten la contraseña **`Passw123`**.
 
-| ID | Rol / Perfil                | Correo                         | Contraseña | Estado cuenta / subtipo |
-| -- | --------------------------- | ------------------------------ | ---------- | ----------------------- |
-| 1  | Administrador               | `carla.admin@donacionesbo.org` | `Passw123` | Activo                  |
-| 2  | Administrador               | `jorge.admin@donacionesbo.org` | `Passw123` | Activo                  |
-| 3  | Beneficiario (Persona)      | `rosa.chambi@gmail.com`        | `Passw123` | Activo / Verificado     |
-| 4  | Beneficiario (Familia)      | `hector.poma@gmail.com`        | `Passw123` | Activo / Pendiente      |
-| 5  | Beneficiario (Institución)  | `comedor.esperanza@gmail.com`  | `Passw123` | Activo / Verificado     |
-| 6  | Donante                     | `diego.ramirez@gmail.com`      | `Passw123` | Activo (con ubicación)  |
-| 7  | Donante                     | `sofia.paredes@gmail.com`      | `Passw123` | Activo (con ubicación)  |
-| 8  | Donante                     | `andres.guzman@gmail.com`      | `Passw123` | Activo (con ubicación)  |
-| 9  | Donante                     | `paola.duran@gmail.com`        | `Passw123` | **Inactivo**            |
-| 10 | Voluntario (Coordinador)    | `luis.choque@gmail.com`        | `Passw123` | Activo / Aprobado       |
-| 11 | Voluntario                  | `valeria.nina@gmail.com`       | `Passw123` | Activo / Aprobado       |
-| 12 | Voluntario                  | `sebastian.vega@gmail.com`     | `Passw123` | Activo / Pendiente      |
-| 13 | Voluntario                  | `mariana.rios@gmail.com`       | `Passw123` | Activo / Aprobado       |
-| 14 | Voluntario (Coordinador)    | `rodrigo.mendez@gmail.com`     | `Passw123` | Activo / Aprobado       |
-| 15 | Donante                     | `gabriela.morales@gmail.com`   | `Passw123` | Activo (con ubicación)  |
-| 16 | Donante                     | `fernando.castro@gmail.com`    | `Passw123` | Activo                  |
-| 17 | Voluntario                  | `lucia.fernandez@gmail.com`    | `Passw123` | Activo / Aprobado       |
+| ID  | Rol / Perfil               | Correo                         | Contraseña | Estado cuenta / subtipo |
+| --- | -------------------------- | ------------------------------ | ---------- | ----------------------- |
+| 1   | Administrador              | `carla.admin@donacionesbo.org` | `Passw123` | Activo                  |
+| 2   | Administrador              | `jorge.admin@donacionesbo.org` | `Passw123` | Activo                  |
+| 3   | Beneficiario (Persona)     | `rosa.chambi@gmail.com`        | `Passw123` | Activo / Verificado     |
+| 4   | Beneficiario (Familia)     | `hector.poma@gmail.com`        | `Passw123` | Activo / Pendiente      |
+| 5   | Beneficiario (Institución) | `comedor.esperanza@gmail.com`  | `Passw123` | Activo / Verificado     |
+| 6   | Donante                    | `diego.ramirez@gmail.com`      | `Passw123` | Activo (con ubicación)  |
+| 7   | Donante                    | `sofia.paredes@gmail.com`      | `Passw123` | Activo (con ubicación)  |
+| 8   | Donante                    | `andres.guzman@gmail.com`      | `Passw123` | Activo (con ubicación)  |
+| 9   | Donante                    | `paola.duran@gmail.com`        | `Passw123` | **Inactivo**            |
+| 10  | Voluntario (Coordinador)   | `luis.choque@gmail.com`        | `necesito` | Activo / Aprobado       |
+| 11  | Voluntario                 | `valeria.nina@gmail.com`       | `Passw123` | Activo / Aprobado       |
+| 12  | Voluntario                 | `sebastian.vega@gmail.com`     | `Passw123` | Activo / Pendiente      |
+| 13  | Voluntario                 | `mariana.rios@gmail.com`       | `Passw123` | Activo / Aprobado       |
+| 14  | Voluntario (Coordinador)   | `rodrigo.mendez@gmail.com`     | `Passw123` | Activo / Aprobado       |
+| 15  | Donante                    | `gabriela.morales@gmail.com`   | `Passw123` | Activo (con ubicación)  |
+| 16  | Donante                    | `fernando.castro@gmail.com`    | `Passw123` | Activo                  |
+| 17  | Voluntario                 | `lucia.fernandez@gmail.com`    | `Passw123` | Activo / Aprobado       |
 
 ---
 
@@ -863,28 +869,28 @@ Get-Content database\15_sprint6_notificaciones_bajas_reportes.sql |
 
 ## 19. Troubleshooting
 
-| Síntoma                                          | Causa probable                                               | Solución                                                                 |
-| ------------------------------------------------ | ------------------------------------------------------------ | ------------------------------------------------------------------------ |
-| `No se pudo conectar a la base de datos`         | Contenedor `db` apagado o `.env` faltante                    | `docker compose up -d db`; verificar `.env` en la raíz                   |
-| Faltan tablas de módulos recientes (`sprint6_*`, etc.) | Volumen `pgdata` ya existía antes de los nuevos scripts | Aplicar con `psql` los scripts pendientes o recrear con `down -v` (dev)   |
-| Login falla con cuentas de prueba                | Contraseña incorrecta o cuenta `Inactivo`                    | Usar `Passw123` (ID 9 `paola.duran@gmail.com` es `Inactivo` a propósito) |
-| Correos de recuperación o Sprint 6 no se envían  | Falta `BREVO_API_KEY` / `EMAIL_USER` o remitente sin verificar | Configurar Brevo en el `.env` raíz; revisar logs                       |
-| Fotos de perfil no cargan                        | URL de backend inaccesible o archivo no existe en `uploads/` | Verificar `VITE_API_URL` y `backend/uploads/perfiles`                    |
-| `tsc` falla por variables sin usar               | `noUnusedLocals` / `noUnusedParameters` activos              | Limpiar imports o variables no utilizadas                                |
+| Síntoma                                                | Causa probable                                                 | Solución                                                                 |
+| ------------------------------------------------------ | -------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| `No se pudo conectar a la base de datos`               | Contenedor `db` apagado o `.env` faltante                      | `docker compose up -d db`; verificar `.env` en la raíz                   |
+| Faltan tablas de módulos recientes (`sprint6_*`, etc.) | Volumen `pgdata` ya existía antes de los nuevos scripts        | Aplicar con `psql` los scripts pendientes o recrear con `down -v` (dev)  |
+| Login falla con cuentas de prueba                      | Contraseña incorrecta o cuenta `Inactivo`                      | Usar `Passw123` (ID 9 `paola.duran@gmail.com` es `Inactivo` a propósito) |
+| Correos de recuperación o Sprint 6 no se envían        | Falta `BREVO_API_KEY` / `EMAIL_USER` o remitente sin verificar | Configurar Brevo en el `.env` raíz; revisar logs                         |
+| Fotos de perfil no cargan                              | URL de backend inaccesible o archivo no existe en `uploads/`   | Verificar `VITE_API_URL` y `backend/uploads/perfiles`                    |
+| `tsc` falla por variables sin usar                     | `noUnusedLocals` / `noUnusedParameters` activos                | Limpiar imports o variables no utilizadas                                |
 
 ---
 
 ## 20. Glosario
 
-| Término                   | Significado                                                                                   |
-| ------------------------- | --------------------------------------------------------------------------------------------- |
-| **JWT**                   | JSON Web Token firmado; expira en 8 h y se renueva con `/api/auth/refresh`                    |
-| **AFK**                   | Cierre automático de sesión tras 15 min sin interacción en el navegador                       |
-| **Borrado lógico**        | Cambio de `estado` a `Eliminado` sin borrar registros históricos                              |
-| **Subtipos**              | Tablas `administrador`, `beneficiario`, `donante`, `voluntario` vinculadas 1:1 con `usuario`  |
-| **Inventario central**    | Existencias generadas automáticamente por trigger al aceptar recepciones de bienes            |
-| **Token semántico**       | Variable CSS de tema (`surface`, `text-muted`, etc.) que se adapta a modo claro y oscuro      |
-| **Seed**                  | Datos iniciales de prueba cargados por `02_inserts.sql` y `04_inserts_gestion_voluntarios.sql`|
+| Término                | Significado                                                                                    |
+| ---------------------- | ---------------------------------------------------------------------------------------------- |
+| **JWT**                | JSON Web Token firmado; expira en 8 h y se renueva con `/api/auth/refresh`                     |
+| **AFK**                | Cierre automático de sesión tras 15 min sin interacción en el navegador                        |
+| **Borrado lógico**     | Cambio de `estado` a `Eliminado` sin borrar registros históricos                               |
+| **Subtipos**           | Tablas `administrador`, `beneficiario`, `donante`, `voluntario` vinculadas 1:1 con `usuario`   |
+| **Inventario central** | Existencias generadas automáticamente por trigger al aceptar recepciones de bienes             |
+| **Token semántico**    | Variable CSS de tema (`surface`, `text-muted`, etc.) que se adapta a modo claro y oscuro       |
+| **Seed**               | Datos iniciales de prueba cargados por `02_inserts.sql` y `04_inserts_gestion_voluntarios.sql` |
 
 ---
 

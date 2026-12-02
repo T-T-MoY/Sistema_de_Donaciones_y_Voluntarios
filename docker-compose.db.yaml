@@ -8,7 +8,7 @@ services:
     environment:
       POSTGRES_USER: ${DB_USER:-postgres}
       POSTGRES_PASSWORD: ${DB_PASSWORD:-postgres123}
-      POSTGRES_DB: ${DB_NAME:-bd_donaciones_voluntariado}
+      POSTGRES_DB: ${DB_NAME:-bd_donaciones_voluntariado} 
       TZ: America/La_Paz
     ports:
       - "${DB_PORT:-5432}:5432"

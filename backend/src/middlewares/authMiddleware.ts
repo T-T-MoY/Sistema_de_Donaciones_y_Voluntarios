@@ -64,11 +64,13 @@ const esCoordinador = (
 
     const esCoordinadorReal =
         usuario?.es_coordinador === true ||
-        roles.includes('coordinador');
+        roles.includes('coordinador') ||
+        roles.includes('admin') ||
+        roles.includes('administrador');
 
     if (!usuario || !esCoordinadorReal) {
         return res.status(403).json({
-            error: 'Acceso denegado. Solo el coordinador puede gestionar la asistencia.'
+            error: 'Acceso denegado. Se requieren permisos de coordinador o administrador.'
         });
     }
 

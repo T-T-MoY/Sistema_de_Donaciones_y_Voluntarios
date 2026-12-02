@@ -10,6 +10,7 @@ import { enviarCorreo } from '../config/mailer';
 
 import { usuarioRepository, normalizarRol } from '../repositories/usuarioRepository';
 import { AppError } from '../utils/AppError';
+import { notificacionService } from './notificacionService';
 import {
   validarDatosUsuario,
   esContraseñaSegura,
@@ -505,12 +506,27 @@ export const usuarioService = {
     }
     const usuario = await usuarioRepository.obtenerPorId(id_voluntario);
     if (!usuario) throw new AppError('Solicitud de voluntariado no encontrada.', 404);
-    return await usuarioRepository.revisarSolicitudVoluntario(
+    const resultado = await usuarioRepository.revisarSolicitudVoluntario(
       id_voluntario,
       estadoFinal,
       revisorId,
       motivoRechazo
     );
+    void notificacionService.notificarUsuarios({
+      destinatarios: [Number(id_voluntario)],
+      tipo: estadoFinal === 'Aprobado' ? 'VOLUNTARIADO_ACEPTADO' : 'VOLUNTARIADO_RECHAZADO',
+      titulo:
+        estadoFinal === 'Aprobado'
+          ? 'Tu solicitud de voluntariado fue aceptada'
+          : 'Tu solicitud de voluntariado fue rechazada',
+      mensaje:
+        estadoFinal === 'Aprobado'
+          ? '¡Felicidades! Ya eres voluntario aprobado y puedes inscribirte a actividades.'
+          : `Tu solicitud de voluntariado fue rechazada.${motivoRechazo ? ` Motivo: ${motivoRechazo}` : ''}`,
+      entidad: 'voluntario',
+      idEntidad: Number(id_voluntario),
+    });
+    return resultado;
   },
 
   async revisarSolicitudVoluntarioAdmin(
@@ -543,6 +559,20 @@ export const usuarioService = {
       motivo
     );
     if (!resultado) throw new AppError('Solicitud de voluntariado no encontrada', 404);
+    void notificacionService.notificarUsuarios({
+      destinatarios: [Number(id_voluntario)],
+      tipo: estadoFinal === 'Aprobado' ? 'VOLUNTARIADO_ACEPTADO' : 'VOLUNTARIADO_RECHAZADO',
+      titulo:
+        estadoFinal === 'Aprobado'
+          ? 'Tu solicitud de voluntariado fue aceptada'
+          : 'Tu solicitud de voluntariado fue rechazada',
+      mensaje:
+        estadoFinal === 'Aprobado'
+          ? '¡Felicidades! Ya eres voluntario aprobado y puedes inscribirte a actividades.'
+          : `Tu solicitud de voluntariado fue rechazada.${motivo ? ` Motivo: ${motivo}` : ''}`,
+      entidad: 'voluntario',
+      idEntidad: Number(id_voluntario),
+    });
     return resultado;
   },
 
@@ -597,6 +627,21 @@ export const usuarioService = {
         console.warn('[Beneficiarios] No se pudo enviar el correo de revisión:', error);
       }
     }
+    void notificacionService.notificarUsuarios({
+      destinatarios: [Number(id_beneficiario)],
+      tipo: `BENEFICIARIO_${estadoFinal.toUpperCase()}`,
+      titulo:
+        estadoFinal === 'Verificado'
+          ? 'Tu ficha de beneficiario fue verificada'
+          : estadoFinal === 'Rechazado'
+            ? 'Tu solicitud de beneficiario fue rechazada'
+            : 'Tu ficha de beneficiario requiere corrección',
+      mensaje: motivoRechazo?.trim()
+        ? `Motivo: ${motivoRechazo.trim()}`
+        : 'Puedes consultar el detalle en la sección Beneficios y Ayuda.',
+      entidad: 'beneficiario',
+      idEntidad: Number(id_beneficiario),
+    });
     return resultado;
   },
 
@@ -615,6 +660,16 @@ export const usuarioService = {
     if (!solicitud) {
       throw new AppError(usuario.estado_voluntario === 'Pendiente' ? 'Tu solicitud de voluntariado ya está pendiente.' : 'Ya tienes el rol Voluntario aprobado.', 400);
     }
+    void notificacionService.notificarRoles(
+      { admins: true, coordinadores: true, excluirUsuarioId: id_usuario },
+      {
+        tipo: 'SOLICITUD_VOLUNTARIO_PENDIENTE',
+        titulo: 'Nueva solicitud de voluntariado',
+        mensaje: `${usuario.nombre} ${usuario.apellido} solicitó ser voluntario. Pendiente de revisión.`,
+        entidad: 'voluntario',
+        idEntidad: id_usuario,
+      }
+    );
     return solicitud;
   },
 
@@ -644,6 +699,16 @@ export const usuarioService = {
       descripcion: descripcion ? String(descripcion).trim() : null,
     }, archivos);
     if (!solicitud) throw new AppError(usuario.estado_beneficiario === 'Pendiente' ? 'Tu solicitud de beneficiario ya está pendiente.' : 'Ya tienes el rol Beneficiario verificado.', 400);
+    void notificacionService.notificarRoles(
+      { admins: true, excluirUsuarioId: id_usuario },
+      {
+        tipo: 'SOLICITUD_BENEFICIARIO_PENDIENTE',
+        titulo: 'Nueva solicitud de beneficiario',
+        mensaje: `${usuario.nombre} ${usuario.apellido} envió su ficha de beneficiario para verificación.`,
+        entidad: 'beneficiario',
+        idEntidad: id_usuario,
+      }
+    );
     return solicitud;
   },
 

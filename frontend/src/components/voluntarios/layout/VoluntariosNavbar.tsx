@@ -21,7 +21,12 @@ const opciones = [
   {
     nombre: 'Control de asistencia',
     ruta: '/voluntarios/asistencia',
-    roles: ['Coordinador'],
+    roles: ['Administrador', 'Admin', 'Coordinador'],
+  },
+  {
+    nombre: 'Desempeño y bloqueos',
+    ruta: '/voluntarios/gestion',
+    roles: ['Administrador', 'Admin', 'Coordinador'],
   },
   {
     nombre: 'Mi disponibilidad',

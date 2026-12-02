@@ -91,6 +91,95 @@ export const testDatabaseConnection = async (): Promise<boolean> => {
   try {
     const client = await pool.connect();
     const result = await client.query('SELECT NOW() as current_time, current_database() as db_name');
+
+    // Auto-migración idempotente de columnas, tablas y fotos iniciales
+    try {
+      await client.query(`
+        DO $$
+        BEGIN
+          IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'participa') THEN
+            ALTER TABLE participa ADD COLUMN IF NOT EXISTS calificacion SMALLINT;
+            ALTER TABLE participa ADD COLUMN IF NOT EXISTS justificada BOOLEAN DEFAULT FALSE;
+            BEGIN
+              ALTER TABLE participa ALTER COLUMN justificada DROP NOT NULL;
+            EXCEPTION WHEN OTHERS THEN NULL;
+            END;
+            BEGIN
+              ALTER TABLE participa ALTER COLUMN justificada SET DEFAULT FALSE;
+            EXCEPTION WHEN OTHERS THEN NULL;
+            END;
+          END IF;
+          IF EXISTS (SELECT 1 FROM information_schema.tables WHERE table_name = 'voluntario') THEN
+            ALTER TABLE voluntario ADD COLUMN IF NOT EXISTS bloqueado BOOLEAN NOT NULL DEFAULT FALSE;
+            ALTER TABLE voluntario ADD COLUMN IF NOT EXISTS motivo_bloqueo TEXT;
+            ALTER TABLE voluntario ADD COLUMN IF NOT EXISTS tipo_bloqueo VARCHAR(20);
+          END IF;
+        END $$;
+
+        CREATE TABLE IF NOT EXISTS notificacion_usuario (
+          id_notificacion BIGSERIAL PRIMARY KEY,
+          id_usuario      INT NOT NULL REFERENCES usuario(id_usuario) ON DELETE CASCADE,
+          tipo            VARCHAR(40)  NOT NULL,
+          titulo          VARCHAR(180) NOT NULL,
+          mensaje         TEXT         NOT NULL,
+          entidad         VARCHAR(40),
+          id_entidad      INT,
+          leida           BOOLEAN      NOT NULL DEFAULT FALSE,
+          fecha_creacion  TIMESTAMP    NOT NULL DEFAULT (CURRENT_TIMESTAMP AT TIME ZONE 'America/La_Paz'),
+          fecha_lectura   TIMESTAMP
+        );
+        CREATE INDEX IF NOT EXISTS idx_notif_usuario_bandeja
+          ON notificacion_usuario (id_usuario, leida, fecha_creacion DESC);
+        CREATE INDEX IF NOT EXISTS idx_notif_usuario_tipo_entidad
+          ON notificacion_usuario (tipo, entidad, id_entidad);
+
+        CREATE TABLE IF NOT EXISTS actividad_foto (
+          id_foto                 SERIAL PRIMARY KEY,
+          id_actividad            INT NOT NULL REFERENCES actividad(id_actividad) ON DELETE CASCADE,
+          nombre_original         VARCHAR(255) NOT NULL,
+          clave_almacenamiento    VARCHAR(500) NOT NULL UNIQUE,
+          mime_type               VARCHAR(80)  NOT NULL
+                                  CHECK (mime_type IN ('image/jpeg', 'image/png', 'image/webp')),
+          tamanio_bytes           INT NOT NULL CHECK (tamanio_bytes > 0 AND tamanio_bytes <= 5242880),
+          subido_por_usuario_id   INT NOT NULL REFERENCES usuario(id_usuario) ON DELETE RESTRICT,
+          fecha_subida            TIMESTAMP NOT NULL DEFAULT (CURRENT_TIMESTAMP AT TIME ZONE 'America/La_Paz')
+        );
+        CREATE INDEX IF NOT EXISTS idx_actividad_foto_actividad
+          ON actividad_foto(id_actividad);
+      `);
+
+      // Seed idempotente de fotos iniciales locales para actividades existentes que aún no tengan foto
+      const fs = await import('fs/promises');
+      const path = await import('path');
+      const storageDir = path.resolve(process.cwd(), 'storage', 'actividades');
+      const { rows: actsSinFoto } = await client.query(`
+        SELECT a.id_actividad, a.creado_por_usuario_id
+        FROM actividad a
+        WHERE a.id_actividad BETWEEN 1 AND 19
+          AND NOT EXISTS (SELECT 1 FROM actividad_foto f WHERE f.id_actividad = a.id_actividad)
+      `);
+      for (const row of actsSinFoto) {
+        const idAct = Number(row.id_actividad);
+        const clave = `seed-actividad-${idAct}.png`;
+        const ruta = path.join(storageDir, clave);
+        try {
+          const stat = await fs.stat(ruta);
+          if (stat.isFile() && stat.size > 0) {
+            await client.query(
+              `INSERT INTO actividad_foto (id_actividad, nombre_original, clave_almacenamiento, mime_type, tamanio_bytes, subido_por_usuario_id)
+               VALUES ($1, $2, $3, 'image/png', $4, $5)
+               ON CONFLICT (clave_almacenamiento) DO NOTHING`,
+              [idAct, `actividad-${idAct}.png`, clave, stat.size, Number(row.creado_por_usuario_id) || 1]
+            );
+          }
+        } catch {
+          // Si el archivo seed no existe en disco en este entorno, omitir sin romper arranque
+        }
+      }
+    } catch (migError) {
+      console.warn('⚠️ [PostgreSQL] Nota: no se pudieron verificar migraciones automáticas:', (migError as Error).message);
+    }
+
     client.release(); // Siempre liberar el cliente de vuelta al pool
     console.log(`✅ [PostgreSQL] Conexión exitosa a la base de datos '${result.rows[0].db_name}'`);
     return true;

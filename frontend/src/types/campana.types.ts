@@ -103,9 +103,30 @@ export interface Actividad {
   donacion?: ActividadDonacionResumen | null;
   fotos?: ActividadFoto[];
   total_fotos?: number;
+  portada_foto_id?: number | null;
   voluntarios_inscritos?: number;
   cupos_disponibles?: number;
   mi_participacion?: ParticipacionItem | null;
+}
+
+export interface VoluntarioResumen {
+  id_usuario: number;
+  nombre: string;
+  apellido: string;
+  nombre_completo: string;
+  correo: string;
+  telefono: string | null;
+  estado: string;
+  es_coordinador: boolean;
+  bloqueado: boolean;
+  tipo_bloqueo: 'MANUAL' | 'AUTOMATICO' | null;
+  motivo_bloqueo: string | null;
+  calificacion_promedio: number | null;
+  total_actividades: number;
+  total_asistencias: number;
+  inasistencias_injustificadas: number;
+  horas_totales: number;
+  ultima_observacion: string | null;
 }
 
 export interface ActividadFormDTO {
@@ -148,4 +169,193 @@ export interface ParticipacionItem {
   fecha_asistencia: string | null;
   marcado_por_usuario_id: number | null;
   calificacion: number | null; // 1-5 o null si no fue calificado
+  justificada?: boolean;
+}
+
+export interface DonacionEconomicaItem {
+  id_donacion: number;
+  codigo: string;
+  tipo_donacion: string;
+  donante_nombre: string;
+  monto_o_cantidad: number;
+  moneda?: string;
+  metodo_pago?: string;
+  referencia_pago?: string | null;
+  fecha_donacion: string;
+  descripcion?: string | null;
+}
+
+export interface DonacionAlimentoItem {
+  id_donacion: number;
+  codigo: string;
+  donante_nombre: string;
+  producto: string;
+  categoria: string;
+  cantidad: number;
+  unidad: string;
+  fecha_vencimiento?: string | null;
+  fecha_donacion: string;
+}
+
+export interface DonacionMaterialItem {
+  id_donacion: number;
+  codigo: string;
+  donante_nombre: string;
+  material: string;
+  categoria: string;
+  cantidad: number;
+  unidad: string;
+  estado_material: string;
+  fecha_donacion: string;
+}
+
+export interface SolicitudAyudaResumenItem {
+  id_solicitud: number;
+  codigo?: string;
+  beneficiario_nombre: string;
+  beneficiario_tipo: string;
+  beneficiario_telefono?: string | null;
+  beneficiario_documento?: string | null;
+  direccion?: string | null;
+  tipo_ayuda: string;
+  prioridad: string;
+  estado: string;
+  descripcion: string;
+  actividad_nombre?: string | null;
+  estado_apoyo?: string | null;
+}
+
+export interface ReporteCampana {
+  campana: Campana;
+  recaudacion: {
+    meta: number;
+    total_recaudado: number;
+    porcentaje_cumplimiento: number;
+    total_donaciones: number;
+    desglose_por_tipo: Array<{
+      tipo: string;
+      cantidad: number;
+      total: number;
+    }>;
+    desglose_por_metodo: Array<{
+      metodo_pago: string;
+      cantidad: number;
+      total: number;
+    }>;
+    desglose_por_moneda: Array<{
+      moneda: string;
+      cantidad: number;
+      total: number;
+    }>;
+    ultimas_donaciones: DonacionEconomicaItem[];
+  };
+  bienes_donados: {
+    alimentos: DonacionAlimentoItem[];
+    materiales: DonacionMaterialItem[];
+    totales: {
+      total_alimentos_items: number;
+      total_materiales_items: number;
+      total_bienes: number;
+      categorias_principales: Array<{
+        categoria: string;
+        tipo: string;
+        cantidad: number;
+      }>;
+    };
+  };
+  solicitudes_ayuda: {
+    total_solicitudes: number;
+    total_beneficiarios: number;
+    desglose_por_tipo: Array<{
+      tipo_ayuda: string;
+      cantidad: number;
+    }>;
+    desglose_por_prioridad: Array<{
+      prioridad: string;
+      cantidad: number;
+    }>;
+    lista: SolicitudAyudaResumenItem[];
+  };
+  actividades: {
+    total: number;
+    finalizadas: number;
+    en_curso: number;
+    planificadas: number;
+    canceladas: number;
+    lista: Array<{
+      id_actividad: number;
+      nombre: string;
+      fecha: string;
+      lugar: string;
+      estado: string;
+      max_voluntarios: number;
+      voluntarios_inscritos: number;
+      asistencias?: number;
+      inasistencias?: number;
+    }>;
+  };
+  voluntariado: {
+    total_voluntarios_unicos: number;
+    total_inscripciones: number;
+    total_asistencias: number;
+    total_inasistencias: number;
+    total_justificadas: number;
+    total_injustificadas: number;
+    tasa_asistencia_porcentaje: number;
+    total_horas_acreditadas: number;
+    calificacion_promedio: number;
+  };
+}
+
+export interface ReporteActividad {
+  actividad: Actividad;
+  metricas: {
+    cupo_maximo: number;
+    total_inscritos: number;
+    cupos_disponibles: number;
+    porcentaje_ocupacion: number;
+    total_asistieron: number;
+    total_no_asistieron: number;
+    total_justificadas: number;
+    total_injustificadas: number;
+    total_pendientes: number;
+    tasa_asistencia_porcentaje: number;
+    total_horas_acreditadas: number;
+    calificacion_promedio: number;
+  };
+  solicitud_ayuda?: {
+    id_solicitud: number;
+    codigo?: string;
+    beneficiario_nombre: string;
+    beneficiario_tipo: string;
+    beneficiario_telefono?: string | null;
+    beneficiario_documento?: string | null;
+    direccion?: string | null;
+    tipo_ayuda: string;
+    prioridad: string;
+    estado: string;
+    descripcion: string;
+  } | null;
+  donacion_asociada?: {
+    id_donacion: number;
+    codigo: string;
+    donante_nombre: string;
+    tipo_donacion: string;
+    modalidad: string;
+    cantidad: number;
+    direccion_recojo?: string | null;
+    descripcion_carga?: string | null;
+    tamano_carga?: string | null;
+    tipo_transporte?: string | null;
+    gasto_recojo_bob?: number | null;
+  } | null;
+  campana_asociada?: {
+    id_campana: number;
+    nombre: string;
+    estado: string;
+    fecha_inicio: string;
+    fecha_fin?: string | null;
+  } | null;
+  voluntarios: ParticipacionItem[];
+  fotos?: ActividadFoto[];
 }

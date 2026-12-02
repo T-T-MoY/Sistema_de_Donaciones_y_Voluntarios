@@ -50,6 +50,9 @@ CREATE TABLE voluntario (
     revisado_por   INT,            -- coordinador que aprobó/rechazó
     fecha_revision TIMESTAMP,
     motivo_rechazo TEXT,
+    bloqueado      BOOLEAN NOT NULL DEFAULT FALSE,
+    tipo_bloqueo   VARCHAR(20) CHECK (tipo_bloqueo IS NULL OR tipo_bloqueo IN ('MANUAL', 'AUTOMATICO')),
+    motivo_bloqueo TEXT,
     CONSTRAINT fk_voluntario_usuario FOREIGN KEY (id_usuario)
         REFERENCES usuario(id_usuario) ON DELETE CASCADE,
     CONSTRAINT fk_voluntario_revisor FOREIGN KEY (revisado_por)
@@ -596,6 +599,8 @@ CREATE TABLE IF NOT EXISTS participa (
     horas_acreditadas           NUMERIC(4,2) NOT NULL DEFAULT 0 CHECK (horas_acreditadas >= 0),
     fecha_asistencia            TIMESTAMP,
     marcado_por_usuario_id      INT,
+    calificacion                SMALLINT CHECK (calificacion IS NULL OR (calificacion >= 1 AND calificacion <= 5)),
+    justificada                 BOOLEAN DEFAULT FALSE,
     CONSTRAINT fk_participa_usuario FOREIGN KEY (id_voluntario)
         REFERENCES usuario(id_usuario) ON DELETE CASCADE,
     CONSTRAINT fk_participa_actividad FOREIGN KEY (id_actividad)
@@ -604,6 +609,20 @@ CREATE TABLE IF NOT EXISTS participa (
         REFERENCES usuario(id_usuario) ON DELETE SET NULL,
     CONSTRAINT uq_participa_voluntario_actividad UNIQUE (id_voluntario, id_actividad)
 );
+
+CREATE TABLE IF NOT EXISTS actividad_foto (
+    id_foto                 SERIAL PRIMARY KEY,
+    id_actividad            INT NOT NULL REFERENCES actividad(id_actividad) ON DELETE CASCADE,
+    nombre_original         VARCHAR(255) NOT NULL,
+    clave_almacenamiento    VARCHAR(500) NOT NULL UNIQUE,
+    mime_type               VARCHAR(80)  NOT NULL
+                            CHECK (mime_type IN ('image/jpeg', 'image/png', 'image/webp')),
+    tamanio_bytes           INT NOT NULL CHECK (tamanio_bytes > 0 AND tamanio_bytes <= 5242880),
+    subido_por_usuario_id   INT NOT NULL REFERENCES usuario(id_usuario) ON DELETE RESTRICT,
+    fecha_subida            TIMESTAMP NOT NULL DEFAULT (CURRENT_TIMESTAMP AT TIME ZONE 'America/La_Paz')
+);
+
+CREATE INDEX IF NOT EXISTS idx_actividad_foto_actividad ON actividad_foto(id_actividad);
 
 -- 5. ÍNDICES MÓDULO 3
 CREATE INDEX IF NOT EXISTS idx_campana_estado ON campana(estado);

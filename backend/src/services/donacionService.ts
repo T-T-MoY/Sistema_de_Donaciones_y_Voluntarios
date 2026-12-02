@@ -19,6 +19,8 @@ import {
 import { campanasIntegracion, solicitudesIntegracion } from './donacionIntegraciones';
 import { campanaRepository } from '../repositories/campanaRepository';
 import { donacionNotificador } from './donacionNotificador';
+import { notificacionService } from './notificacionService';
+import { pool } from '../config/database';
 import {
   ESTADOS_RECOJO,
   FINANCIADO_POR,
@@ -372,6 +374,17 @@ export const donacionService = {
       usuario_id: creada.portalUserId,
     });
 
+    void notificacionService.notificarRoles(
+      { admins: true },
+      {
+        tipo: 'NUEVA_DONACION_PUBLICA',
+        titulo: `Nueva donación pública ${creada.codigo}`,
+        mensaje: `Se registró un aporte anónimo (${formato(datos.cantidad)} ${datos.moneda_codigo ?? 'BOB'}) por ${metodoRaw}. Pendiente de verificación.`,
+        entidad: 'donacion',
+        idEntidad: creada.id_donacion,
+      }
+    );
+
     return {
       mensaje: '¡Gracias por tu aporte! Quedó registrado y pendiente de verificación por administración.',
       donacion: {
@@ -590,16 +603,52 @@ export const donacionService = {
       return { id_donacion, codigo, comprobante };
     });
 
+    const resumenTexto = resumenDe(datos, catalogos);
     if (!datos.es_anonima && p.donanteId !== null) {
       const donante = await repo.obtenerDonante(p.donanteId);
       if (donante) {
         donacionNotificador.registrada({
           codigo: creada.codigo,
-          resumen: resumenDe(datos, catalogos),
+          resumen: resumenTexto,
           numeroComprobante: creada.comprobante.numero_comprobante,
           donanteNombre: `${donante.nombre} ${donante.apellido}`,
           donanteCorreo: donante.correo,
           adminCorreos: await repo.correosAdministradores(),
+        });
+        void notificacionService.notificarUsuarios({
+          destinatarios: [p.donanteId],
+          tipo: 'DONACION_REGISTRADA',
+          titulo: `Donación ${creada.codigo} registrada`,
+          mensaje: `¡Gracias! Tu donación (${resumenTexto}) fue registrada. Comprobante: ${creada.comprobante.numero_comprobante}.`,
+          entidad: 'donacion',
+          idEntidad: creada.id_donacion,
+        });
+      }
+    }
+
+    const autorNombre = datos.es_anonima
+      ? 'Donante Anónimo'
+      : await notificacionService.nombreUsuario(p.donanteId ?? p.actor.id_usuario);
+    void notificacionService.notificarRoles(
+      { admins: true, coordinadores: Boolean(datos.recojo) },
+      {
+        tipo: 'NUEVA_DONACION',
+        titulo: `Nueva donación ${creada.codigo}`,
+        mensaje: `${autorNombre} registró una donación (${resumenTexto}) en modalidad ${p.modalidad}.`,
+        entidad: 'donacion',
+        idEntidad: creada.id_donacion,
+      }
+    );
+    if (datos.recojo) {
+      const volRecojo = datos.recojo.voluntario_usuario_id ?? p.voluntarioId;
+      if (volRecojo) {
+        void notificacionService.notificarUsuarios({
+          destinatarios: [volRecojo],
+          tipo: 'RECOJO_ASIGNADO',
+          titulo: `Recojo asignado: ${creada.codigo}`,
+          mensaje: `Se te asignó recoger una donación (${resumenTexto}) en ${datos.recojo.direccion_recojo}.`,
+          entidad: 'donacion',
+          idEntidad: creada.id_donacion,
         });
       }
     }
@@ -705,6 +754,38 @@ export const donacionService = {
       return actualizado;
     });
 
+    if (recojo) {
+      const volAsignado = recojo.voluntario_usuario_id;
+      if (volAsignado) {
+        void notificacionService.notificarUsuarios({
+          destinatarios: [volAsignado],
+          tipo: 'RECOJO_ACTUALIZADO',
+          titulo: `Recojo ${recojo.donacion_codigo}: ${estadoRaw}`,
+          mensaje: `El recojo en ${recojo.direccion_recojo} fue actualizado al estado ${estadoRaw}.`,
+          entidad: 'donacion',
+          idEntidad: idDonacion,
+        });
+      }
+      // Notificar también al donante si la donación tiene un donante identificado
+      try {
+        const { rows: dRows } = await pool.query(
+          `SELECT donante_usuario_id FROM donacion WHERE id_donacion = $1`,
+          [idDonacion]
+        );
+        const donId = dRows[0]?.donante_usuario_id ? Number(dRows[0].donante_usuario_id) : null;
+        if (donId) {
+          void notificacionService.notificarUsuarios({
+            destinatarios: [donId],
+            tipo: 'RECOJO_ESTADO_DONANTE',
+            titulo: `Estado de recojo ${recojo.donacion_codigo}: ${estadoRaw}`,
+            mensaje: `Tu donación programada para recojo en ${recojo.direccion_recojo} pasó a estado ${estadoRaw}.`,
+            entidad: 'donacion',
+            idEntidad: idDonacion,
+          });
+        }
+      } catch { /* best effort */ }
+    }
+
     return { mensaje: 'Datos de recojo actualizados.', recojo };
   },
 
@@ -795,11 +876,20 @@ export const donacionService = {
     if (res.donanteId !== null) {
       const donante = await repo.obtenerDonante(res.donanteId);
       if (donante) {
+        const resMod = resumenDe(res.datos, catalogos);
         donacionNotificador.modificada({
           codigo: res.codigo,
-          resumen: resumenDe(res.datos, catalogos),
+          resumen: resMod,
           donanteNombre: `${donante.nombre} ${donante.apellido}`,
           donanteCorreo: donante.correo,
+        });
+        void notificacionService.notificarUsuarios({
+          destinatarios: [res.donanteId],
+          tipo: 'DONACION_MODIFICADA',
+          titulo: `Donación ${res.codigo} actualizada`,
+          mensaje: `Administración actualizó los detalles de tu donación ${res.codigo} (${resMod}).`,
+          entidad: 'donacion',
+          idEntidad: idDonacion,
         });
       }
     }
@@ -847,6 +937,14 @@ export const donacionService = {
           motivo,
           donanteNombre: `${donante.nombre} ${donante.apellido}`,
           donanteCorreo: donante.correo,
+        });
+        void notificacionService.notificarUsuarios({
+          destinatarios: [res.donanteId],
+          tipo: 'DONACION_ANULADA',
+          titulo: `Donación ${res.codigo} anulada`,
+          mensaje: `Tu donación ${res.codigo} fue anulada. Motivo: ${motivo}`,
+          entidad: 'donacion',
+          idEntidad: idDonacion,
         });
       }
     }
@@ -919,8 +1017,22 @@ export const donacionService = {
         cantidad_recibida: redondear2(don.cantidad_recibida + aceptada),
         cantidad_disponible: redondear2(don.cantidad_recibida + aceptada - (await repo.sumaAsignadaActiva(c, idDonacion))),
         estado,
+        donanteId: don.donante_usuario_id,
+        codigo: don.codigo,
       };
     });
+
+    if (resultado.donanteId) {
+      void notificacionService.notificarUsuarios({
+        destinatarios: [resultado.donanteId],
+        tipo: 'DONACION_RECEPCION',
+        titulo: `Recepción de donación ${resultado.codigo}: ${resultado.estado}`,
+        mensaje: `Se verificó tu donación ${resultado.codigo} (${aceptada} de ${declarada} aceptados).`,
+        entidad: 'donacion',
+        idEntidad: idDonacion,
+      });
+    }
+
     return { mensaje: resultado.estado === 'RECHAZADA' ? 'Recepción rechazada; no se agregó saldo.' : 'Recepción registrada y verificada.', ...resultado };
   },
 
@@ -989,8 +1101,25 @@ export const donacionService = {
           donanteNombre: `${donante.nombre} ${donante.apellido}`, donanteCorreo: donante.correo,
           beneficiarioNombre: `${benef.nombre} ${benef.apellido}`, beneficiarioCorreo: benef.correo,
         });
+        void notificacionService.notificarUsuarios({
+          destinatarios: [res.don.donante_usuario_id],
+          tipo: 'DONACION_ASIGNADA',
+          titulo: `Tu donación ${res.don.codigo} fue asignada`,
+          mensaje: `Se destinaron ${formato(datos.cantidad)} de tu donación ${res.don.codigo} para apoyar a ${benef.nombre} ${benef.apellido}.`,
+          entidad: 'donacion',
+          idEntidad: idDonacion,
+        });
       }
     }
+
+    void notificacionService.notificarUsuarios({
+      destinatarios: [datos.beneficiario_usuario_id],
+      tipo: 'ASIGNACION_BENEFICIARIO',
+      titulo: `Tienes una donación asignada (${res.don.codigo})`,
+      mensaje: `Se reservó una asignación de ${formato(datos.cantidad)} de la donación ${res.don.codigo} para tu apoyo.`,
+      entidad: 'donacion',
+      idEntidad: idDonacion,
+    });
 
     return { mensaje: 'Donación asignada con éxito', asignacion: { id_asignacion: res.idAsignacion }, estado_donacion: res.nuevoEstado, saldo_restante: res.saldoRestante };
   },
@@ -1061,6 +1190,39 @@ export const donacionService = {
       const idEntrega = await conTransaccion(async (c) =>
         repo.registrarEntrega(c, { id_asignacion: idAsignacion, cantidad, lugar_entrega: lugar, observaciones: observaciones || null, usuario_id: actor.id_usuario })
       );
+
+      // Notificar al beneficiario y al donante de la entrega realizada
+      try {
+        const { rows } = await pool.query(
+          `SELECT a.beneficiario_usuario_id, d.donante_usuario_id, d.codigo, d.id_donacion
+           FROM asignacion_donacion a
+           JOIN donacion d ON d.id_donacion = a.donacion_id
+           WHERE a.id_asignacion = $1`,
+          [idAsignacion]
+        );
+        const info = rows[0];
+        if (info) {
+          void notificacionService.notificarUsuarios({
+            destinatarios: [Number(info.beneficiario_usuario_id)],
+            tipo: 'ENTREGA_DONACION',
+            titulo: `Entrega de donación ${info.codigo} registrada`,
+            mensaje: `Se registró la entrega de ${formato(cantidad)} en ${lugar}.`,
+            entidad: 'donacion',
+            idEntidad: Number(info.id_donacion),
+          });
+          if (info.donante_usuario_id) {
+            void notificacionService.notificarUsuarios({
+              destinatarios: [Number(info.donante_usuario_id)],
+              tipo: 'ENTREGA_DONACION_DONANTE',
+              titulo: `Tu donación ${info.codigo} fue entregada`,
+              mensaje: `Se completó una entrega de ${formato(cantidad)} de tu donación ${info.codigo} en ${lugar}.`,
+              entidad: 'donacion',
+              idEntidad: Number(info.id_donacion),
+            });
+          }
+        }
+      } catch { /* best effort */ }
+
       return { mensaje: 'Entrega registrada correctamente.', id_entrega: idEntrega };
     } catch (error) {
       if (error instanceof AppError) throw error;

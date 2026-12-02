@@ -319,6 +319,31 @@ SET nombre = EXCLUDED.nombre, descripcion = EXCLUDED.descripcion, fecha = EXCLUD
 
 SELECT setval('actividad_id_actividad_seq', COALESCE((SELECT MAX(id_actividad) FROM actividad), 19));
 
+-- ---------- FOTOS INICIALES DE ACTIVIDADES (ALMACENAMIENTO LOCAL) ----------
+INSERT INTO actividad_foto (id_actividad, nombre_original, clave_almacenamiento, mime_type, tamanio_bytes, subido_por_usuario_id) VALUES
+(1,  'empaque-viveres-bomberos.png',    'seed-actividad-1.png',  'image/png', 13598, 1),
+(2,  'colecta-plaza-mayor.png',         'seed-actividad-2.png',  'image/png', 16916, 1),
+(3,  'seleccion-ropa-invierno.png',     'seed-actividad-3.png',  'image/png', 15130, 2),
+(4,  'recojo-domicilio-donaciones.png', 'seed-actividad-4.png',  'image/png', 15045, 1),
+(5,  'entrega-viveres-familia.png',     'seed-actividad-5.png',  'image/png', 15442, 1),
+(6,  'kits-hidratacion-brigadas.png',   'seed-actividad-6.png',  'image/png', 14498, 1),
+(7,  'jornada-nocturna-mantas.png',     'seed-actividad-7.png',  'image/png', 18309, 2),
+(8,  'acopio-granos-comedores.png',     'seed-actividad-8.png',  'image/png', 15721, 1),
+(9,  'entrega-mochilas-escolares.png',  'seed-actividad-9.png',  'image/png', 15568, 1),
+(10, 'traslado-medicamentos.png',       'seed-actividad-10.png', 'image/png', 16164, 1),
+(11, 'conteo-inventario-almacen.png',   'seed-actividad-11.png', 'image/png', 14144, 1),
+(12, 'limpieza-vias-yungas.png',        'seed-actividad-12.png', 'image/png', 18003, 1),
+(13, 'censo-comunal-yungas.png',        'seed-actividad-13.png', 'image/png', 16219, 1),
+(14, 'kits-aseo-mecapaca.png',          'seed-actividad-14.png', 'image/png', 15638, 1),
+(15, 'feria-barrial-ecologica.png',     'seed-actividad-15.png', 'image/png', 17005, 1),
+(16, 'jornada-medica-palca.png',        'seed-actividad-16.png', 'image/png', 14437, 2),
+(17, 'capacitacion-primeros-auxilios.png','seed-actividad-17.png','image/png', 12874, 1),
+(18, 'clasificacion-medicinas.png',     'seed-actividad-18.png', 'image/png', 14574, 1),
+(19, 'comedor-popular-achachicala.png', 'seed-actividad-19.png', 'image/png', 12113, 1)
+ON CONFLICT (clave_almacenamiento) DO NOTHING;
+
+SELECT setval('actividad_foto_id_foto_seq', COALESCE((SELECT MAX(id_foto) FROM actividad_foto), 19));
+
 -- ---------- ASIGNACIÓN ACTIVIDAD - CAMPAÑA (ACTIVIDAD_CAMPAÑA) ----------
 INSERT INTO actividad_campana (id_actividad, id_campana, fecha_asignacion) VALUES
 -- Campaña 1 (Incendios)
