@@ -51,14 +51,7 @@ test(
       const seed = new Client({ ...config, database });
       await seed.connect();
       try {
-        for (const file of [
-          '01_schema.sql',
-          '02_inserts.sql',
-          '08_solicitudes_actividades.sql',
-          '11_gestion_ayudas.sql',
-          '15_sprint6_notificaciones_bajas_reportes.sql',
-          '16_actividades_integracion.sql',
-        ]) {
+        for (const file of ['schemas.sql', 'inserts.sql']) {
           await seed.query(
             fs.readFileSync(path.resolve(__dirname, '../../database', file), 'utf8')
           );
@@ -124,6 +117,9 @@ test(
       const admin = await login('carla.admin@donacionesbo.org');
       const voluntario = await login('luis.choque@gmail.com');
       const hoy = hoyBolivia();
+      const fechaRecojo = new Date(
+        Date.parse(`${hoy}T12:00:00Z`) + 86400000
+      ).toISOString().slice(0, 10);
       const baseActividad = {
         fecha: hoy,
         hora_inicio: '09:00',
@@ -294,6 +290,9 @@ test(
           descripcion: 'Donación creada por la prueba de integración de actividades.',
           recojo: {
             direccion_recojo: 'Calle de Prueba #123, La Paz',
+            fecha_programada: fechaRecojo,
+            hora_inicio: '09:00',
+            hora_fin: '12:00',
             latitud: -16.5,
             longitud: -68.15,
             descripcion_carga: 'Dos bolsas de abrigo',
@@ -317,9 +316,17 @@ test(
         assert.equal(Number(act.longitud), -68.15);
         assert.equal(act.estado, 'Planificada');
 
+        const inscripcion = await req(
+          `/campanas/actividades/${act.id_actividad}/inscribirse`,
+          voluntario,
+          'POST',
+          { observaciones: 'Puedo hacer el recojo de prueba.' }
+        );
+        assert.equal(inscripcion.status, 201, JSON.stringify(inscripcion.data));
+
         const enCamino = await req(
           `/donaciones/${idDonacion}/recojo`,
-          admin,
+          voluntario,
           'PATCH',
           { estado_recojo: 'EN_CAMINO' }
         );
@@ -330,22 +337,13 @@ test(
         );
         assert.equal(estadoAct.rows[0].estado, 'En_Curso');
 
-        const inscripcion = await req(
-          `/campanas/actividades/${act.id_actividad}/inscribirse`,
+        const recogida = await req(
+          `/donaciones/${idDonacion}/recojo`,
           voluntario,
-          'POST',
-          { observaciones: 'Puedo hacer el recojo de prueba.' }
-        );
-        assert.equal(inscripcion.status, 201, JSON.stringify(inscripcion.data));
-        const idParticipacion = inscripcion.data.participacion.id_participacion;
-
-        const confirmacion = await req(
-          `/campanas/actividades/solicitudes/${idParticipacion}`,
-          admin,
           'PATCH',
-          { estado: 'Confirmado' }
+          { estado_recojo: 'RECOGIDA' }
         );
-        assert.equal(confirmacion.status, 200, JSON.stringify(confirmacion.data));
+        assert.equal(recogida.status, 200, JSON.stringify(recogida.data));
 
         const recojo = await pool.query(
           'SELECT voluntario_usuario_id FROM donacion_recojo WHERE id_donacion = $1',
@@ -355,7 +353,7 @@ test(
 
         const entregada = await req(
           `/donaciones/${idDonacion}/recojo`,
-          admin,
+          voluntario,
           'PATCH',
           { estado_recojo: 'ENTREGADA_ALMACEN' }
         );

@@ -452,7 +452,14 @@ export const campanaService = {
       const tipo = vol.tipo_bloqueo || 'MANUAL';
       throw new AppError(`No se puede inscribir a un voluntario bloqueado (${tipo}: ${motivo})`, 403);
     }
-    return campanaRepository.inscribirVoluntario(idActividad, idUsuario, observaciones);
+    // Toda postulación (incluyendo recolecciones) entra como 'Pendiente' para que
+    // administración o coordinación la acepte o rechace.
+    return campanaRepository.inscribirVoluntario(
+      idActividad,
+      idUsuario,
+      observaciones,
+      'Pendiente'
+    );
   },
 
   async listarSolicitudesActividades(): Promise<ParticipacionItem[]> {
@@ -477,14 +484,19 @@ export const campanaService = {
       throw new AppError('No se puede aprobar una solicitud de una actividad o campaña finalizada', 409);
     }
 
-    // Al aprobar un voluntario para una actividad de recolección, se refleja
-    // el mismo voluntario en el recojo de la donación asociada.
-    if (estado === 'Confirmado') {
-      const act = await campanaRepository.obtenerActividadPorId(
-        resultado.participacion.id_actividad
-      );
-      if (act?.es_recoleccion && act.id_donacion) {
+    // Al aceptar o rechazar un voluntario para una actividad de recolección,
+    // sincronizamos el voluntario responsable en donacion_recojo.
+    const act = await campanaRepository.obtenerActividadPorId(
+      resultado.participacion.id_actividad
+    );
+    if (act?.es_recoleccion && act.id_donacion) {
+      if (estado === 'Confirmado') {
         await campanaRepository.sincronizarVoluntarioRecojo(
+          act.id_donacion,
+          resultado.participacion.id_voluntario
+        );
+      } else if (estado === 'Rechazado') {
+        await campanaRepository.limpiarVoluntarioRecojoSiRechazado(
           act.id_donacion,
           resultado.participacion.id_voluntario
         );

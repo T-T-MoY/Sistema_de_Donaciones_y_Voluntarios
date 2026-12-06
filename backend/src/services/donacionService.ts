@@ -18,6 +18,7 @@ import {
 } from '../validators/donacionValidator';
 import { campanasIntegracion, solicitudesIntegracion } from './donacionIntegraciones';
 import { campanaRepository } from '../repositories/campanaRepository';
+import { disponibilidadRepository } from '../repositories/disponibilidadRepository';
 import { donacionNotificador } from './donacionNotificador';
 import {
   ESTADOS_RECOJO,
@@ -241,6 +242,7 @@ export const donacionService = {
 
   beneficiariosAsignables: () => repo.beneficiariosAsignables(),
   listarRecojosMapa: (actor: ActorDonacion) => repo.listarRecojosMapa(actor),
+  obtenerFondoEconomico: () => repo.obtenerFondoEconomico(),
   listarGastosRecojo: (query: unknown) => {
     const q = cuerpo(query);
     return repo.listarGastosRecojo(
@@ -430,6 +432,7 @@ export const donacionService = {
     const recojoObj = b.recojo && typeof b.recojo === 'object' ? (b.recojo as Cuerpo) : null;
     let voluntarioId: number | null = null;
     if (recojoObj && recojoObj.voluntario_usuario_id) {
+      if (esAdmin) throw new AppError('El administrador no asigna voluntarios a los recojos; cada voluntario acepta una solicitud desde su panel.', 403);
       voluntarioId = validarIdPositivo(recojoObj.voluntario_usuario_id, 'voluntario');
       if (!(await repo.existeVoluntario(voluntarioId))) {
         throw new AppError('El voluntario seleccionado para el recojo no existe.', 400);
@@ -483,19 +486,21 @@ export const donacionService = {
 
       let idRecojo: number | null = null;
       if (datos.recojo) {
-        const esOnline = p.modalidad === 'ONLINE';
-        const recojoFinal = esOnline
+        const esSoloVoluntario = tieneRol(p.actor, 'Voluntario') && !tieneRol(p.actor, 'Administrador');
+        // El transporte, pasajes y estado del recojo solo los define el voluntario que irá a recoger.
+        const recojoFinal = esSoloVoluntario
           ? {
+              ...datos.recojo,
+              voluntario_usuario_id: voluntarioFinal,
+              estado_recojo: 'PENDIENTE' as EstadoRecojo,
+            }
+          : {
               ...datos.recojo,
               voluntario_usuario_id: null,
               estado_recojo: 'PENDIENTE' as EstadoRecojo,
               tipo_transporte: 'TRANSPORTE_PROPIO' as TipoTransporteRecojo,
               costo_transporte_bob: 0,
               financiado_por: 'NINGUNO' as FinanciadoPor,
-            }
-          : {
-              ...datos.recojo,
-              voluntario_usuario_id: voluntarioFinal,
             };
 
         idRecojo = await repo.insertarRecojo(c, id_donacion, recojoFinal);
@@ -514,11 +519,11 @@ export const donacionService = {
           {
             nombre: `Recolección de donación ${codigo}`,
             descripcion: `Recojo a domicilio de la donación ${codigo}: ${recojoFinal.descripcion_carga}`,
-            fecha: fechaHoyBolivia(),
-            hora_inicio: '00:00',
-            hora_fin: '23:59',
+            fecha: recojoFinal.fecha_programada,
+            hora_inicio: recojoFinal.hora_inicio,
+            hora_fin: recojoFinal.hora_fin,
             lugar: recojoFinal.direccion_recojo,
-            max_voluntarios: 1,
+            max_voluntarios: recojoFinal.voluntarios_requeridos,
             tipo_actividad: 'INVENTARIO',
             id_donacion,
             latitud: recojoFinal.latitud,
@@ -529,7 +534,7 @@ export const donacionService = {
           p.actor.id_usuario
         );
 
-        if (!esOnline && recojoFinal.financiado_por === 'ASOCIACION' && recojoFinal.costo_transporte_bob > 0) {
+        if (esSoloVoluntario && recojoFinal.financiado_por === 'ASOCIACION' && recojoFinal.costo_transporte_bob > 0) {
           const disponibleBob = await repo.saldoEconomicoDisponibleBOB(c);
           if (recojoFinal.costo_transporte_bob > disponibleBob + 0.001) {
             throw new AppError(
@@ -613,8 +618,8 @@ export const donacionService = {
 
   async actualizarRecojo(actor: ActorDonacion, idDonacionRaw: unknown, body: unknown) {
     await asegurarCuentaActiva(actor);
-    if (!tieneRol(actor, 'Administrador') && !tieneRol(actor, 'Voluntario')) {
-      throw new AppError('No tienes permisos para actualizar el estado de recojo.', 403);
+    if (!tieneRol(actor, 'Voluntario') || tieneRol(actor, 'Administrador')) {
+      throw new AppError('El seguimiento del recojo debe realizarlo el voluntario responsable.', 403);
     }
     const idDonacion = validarIdPositivo(idDonacionRaw, 'la donación');
     const b = cuerpo(body);
@@ -622,7 +627,12 @@ export const donacionService = {
     if (!(ESTADOS_RECOJO as readonly string[]).includes(estadoRaw)) {
       throw new AppError('Estado de recojo no válido.', 400);
     }
-    const volId = b.voluntario_usuario_id ? validarIdPositivo(b.voluntario_usuario_id, 'voluntario') : null;
+    let volId = b.voluntario_usuario_id ? validarIdPositivo(b.voluntario_usuario_id, 'voluntario') : null;
+    if (tieneRol(actor, 'Voluntario') && !tieneRol(actor, 'Administrador')) {
+      if (volId && volId !== actor.id_usuario) throw new AppError('Solo puedes aceptar y gestionar tu propio recojo.', 403);
+      volId = actor.id_usuario;
+      if (!(await repo.existeVoluntario(actor.id_usuario))) throw new AppError('Tu cuenta no tiene perfil de voluntario.', 403);
+    }
     if (volId && !(await repo.existeVoluntario(volId))) {
       throw new AppError('El voluntario seleccionado no existe.', 400);
     }
@@ -659,47 +669,119 @@ export const donacionService = {
     }
 
     const recojo = await conTransaccion(async (c) => {
-      const existe = await repo.obtenerRecojoPorDonacion(idDonacion, c);
+      const existe = await repo.obtenerRecojoPorDonacion(idDonacion, c, actor.id_usuario);
       if (!existe) throw new AppError('Esta donación no tiene un recojo asociado.', 404);
-
-      const actualizado = await repo.actualizarRecojoEstado(c, idDonacion, {
-        estado_recojo: estadoRaw as EstadoRecojo,
-        voluntario_usuario_id: volId,
-        tipo_transporte: tipoTransporte,
-        costo_transporte_bob: costoBob,
-        financiado_por: financiadoPor,
-        observaciones: obs,
-      });
-
-      // Refleja el avance del recojo en la actividad de recolección asociada.
-      await campanaRepository.actualizarEstadoActividadPorDonacion(idDonacion, estadoRaw);
-      if (volId !== null) {
-        await campanaRepository.sincronizarVoluntarioRecojo(idDonacion, volId);
+      if (existe.estado_recojo === 'ENTREGADA_ALMACEN') {
+        throw new AppError('Este recojo ya fue completado y entregado en almacén.', 409);
       }
 
-      if (
-        financiadoPor === 'ASOCIACION' &&
-        costoBob !== null &&
-        costoBob > 0 &&
-        !(await repo.existeGastoPorRecojo(c, existe.id_recojo))
-      ) {
-        const disponibleBob = await repo.saldoEconomicoDisponibleBOB(c);
-        if (costoBob > disponibleBob + 0.001) {
+      const esConfirmadoEnActividad = await repo.esVoluntarioConfirmadoEnRecojo(c, idDonacion, actor.id_usuario);
+      const esResponsable = esConfirmadoEnActividad || existe.voluntario_usuario_id === actor.id_usuario;
+
+      if (!esResponsable) {
+        if (existe.voluntario_usuario_id && existe.voluntario_usuario_id !== actor.id_usuario) {
+          // Verificar si todavía hay cupos abiertos para sumarse al equipo
+          const equipo = await repo.contarVoluntariosRecojo(c, idDonacion);
+          if (!equipo || equipo.inscritos >= equipo.requeridos) {
+            throw new AppError('Este recojo ya tiene su equipo de voluntarios completo.', 409);
+          }
+        }
+        if (estadoRaw !== 'PENDIENTE') {
+          throw new AppError('Primero debes estar aceptado en esta actividad de recojo para actualizar su estado.', 403);
+        }
+        const horarios = await disponibilidadRepository.obtenerHorarios(actor.id_usuario);
+        const dias = ['Domingo', 'Lunes', 'Martes', 'Miercoles', 'Jueves', 'Viernes', 'Sabado'];
+        const dia = dias[new Date(`${existe.fecha_programada}T12:00:00Z`).getUTCDay()];
+        const coincide = horarios.some(
+          (h) => h.estado && h.dia_semana === dia && h.hora_inicio < existe.hora_fin && h.hora_fin > existe.hora_inicio
+        );
+        if (!coincide) {
           throw new AppError(
-            `Saldo insuficiente en donaciones económicas (BOB) para cubrir el gasto de recojo. Disponible actual: ${formato(Math.max(0, disponibleBob))} Bs.`,
+            `Tu disponibilidad no coincide con el horario del ${dia} (${existe.hora_inicio} a ${existe.hora_fin}). Actualiza primero tu sección Mi disponibilidad.`,
             409
           );
         }
-        const tarifa = TARIFAS_TRANSPORTE_BOLIVIA.find((t) => t.tipo === tipoTransporte);
-        const descGasto = `Pasaje para recojo de donación ${existe.donacion_codigo ?? `#${idDonacion}`} (${tarifa?.etiqueta ?? tipoTransporte} · ${existe.direccion_recojo})`.slice(0, 300);
-        await repo.insertarGastoRecojo(c, {
-          id_recojo: existe.id_recojo,
-          id_donacion: idDonacion,
-          voluntario_usuario_id: volId ?? existe.voluntario_usuario_id,
-          monto_bob: costoBob,
-          descripcion: descGasto,
-          usuario_id: actor.id_usuario,
-        });
+        const inscrito = await repo.inscribirVoluntarioRecojo(c, idDonacion, actor.id_usuario);
+        if (!inscrito) throw new AppError('No se pudo inscribir al voluntario en la actividad de recojo.', 409);
+      }
+
+      const flujo: Record<string, string[]> = {
+        PENDIENTE: ['PENDIENTE', 'EN_CAMINO'],
+        EN_CAMINO: ['EN_CAMINO', 'RECOGIDA'],
+        RECOGIDA: ['RECOGIDA', 'ENTREGADA_ALMACEN'],
+      };
+      if (!(flujo[existe.estado_recojo] ?? []).includes(estadoRaw)) {
+        throw new AppError('Debes avanzar el recojo paso a paso: En camino → Recogida → Entregada en almacén.', 409);
+      }
+
+      if (estadoRaw === 'EN_CAMINO' && existe.estado_recojo === 'PENDIENTE') {
+        const equipo = await repo.contarVoluntariosRecojo(c, idDonacion);
+        if (equipo && equipo.inscritos < equipo.requeridos) {
+          throw new AppError(
+            `El recojo sigue pendiente: se requieren ${equipo.requeridos} voluntarios y hay ${equipo.inscritos} aceptados.`,
+            409
+          );
+        }
+      }
+
+      const transporteAplicado = tipoTransporte ?? existe.tipo_transporte;
+      const costoAplicado = costoBob ?? existe.costo_transporte_bob;
+      const financiadoAplicado = financiadoPor ?? existe.financiado_por;
+      const gastoRegistrado = await repo.existeGastoPorRecojo(c, existe.id_recojo);
+
+      const actualizado = await repo.actualizarRecojoEstado(c, idDonacion, {
+        estado_recojo: estadoRaw as EstadoRecojo,
+        voluntario_usuario_id: existe.voluntario_usuario_id ?? actor.id_usuario,
+        tipo_transporte: transporteAplicado,
+        costo_transporte_bob: costoAplicado,
+        financiado_por: financiadoAplicado,
+        observaciones: obs,
+      });
+
+      // Sincroniza estado de la actividad y asistencia al llegar a la asociación.
+      await campanaRepository.actualizarEstadoActividadPorDonacion(idDonacion, estadoRaw, c);
+      if (existe.voluntario_usuario_id === null) {
+        await campanaRepository.sincronizarVoluntarioRecojo(idDonacion, actor.id_usuario, c);
+      }
+      if (estadoRaw === 'ENTREGADA_ALMACEN') {
+        await repo.marcarAsistenciaRecojoCompletado(c, idDonacion, actor.id_usuario);
+      }
+
+      // Sincroniza el gasto de pasaje/transporte del voluntario con el fondo BOB
+      const tarifa = TARIFAS_TRANSPORTE_BOLIVIA.find((t) => t.tipo === transporteAplicado);
+      const descGasto = `Pasaje para recojo de donación ${existe.donacion_codigo ?? `#${idDonacion}`} (${tarifa?.etiqueta ?? transporteAplicado} · ${existe.direccion_recojo})`.slice(0, 300);
+
+      if (financiadoAplicado === 'ASOCIACION' && costoAplicado > 0) {
+        const montoPrevio = gastoRegistrado ? await repo.obtenerMontoGastoPorRecojo(c, existe.id_recojo) : 0;
+        const delta = redondear2(costoAplicado - montoPrevio);
+        if (delta > 0) {
+          const disponibleBob = await repo.saldoEconomicoDisponibleBOB(c);
+          if (delta > disponibleBob + 0.001) {
+            throw new AppError(
+              `Saldo insuficiente en donaciones económicas (BOB) para cubrir el pasaje/transporte. Disponible actual: ${formato(Math.max(0, disponibleBob))} Bs.`,
+              409
+            );
+          }
+        }
+        if (gastoRegistrado) {
+          await repo.actualizarGastoRecojo(c, {
+            id_recojo: existe.id_recojo,
+            voluntario_usuario_id: actor.id_usuario,
+            monto_bob: costoAplicado,
+            descripcion: descGasto,
+          });
+        } else {
+          await repo.insertarGastoRecojo(c, {
+            id_recojo: existe.id_recojo,
+            id_donacion: idDonacion,
+            voluntario_usuario_id: actor.id_usuario,
+            monto_bob: costoAplicado,
+            descripcion: descGasto,
+            usuario_id: actor.id_usuario,
+          });
+        }
+      } else if (gastoRegistrado) {
+        await repo.eliminarGastoRecojo(c, existe.id_recojo);
       }
 
       return actualizado;
@@ -959,6 +1041,19 @@ export const donacionService = {
       }
       if (Math.round(datos.cantidad * 100) > Math.round(saldo * 100)) {
         throw new AppError(`La cantidad excede el saldo disponible (${formato(saldo)}). Actualiza la lista e inténtalo de nuevo.`, 409);
+      }
+
+      if (don.tipo_donacion === 'ECONOMICO') {
+        const moneda = await repo.obtenerMonedaEconomica(c, idDonacion);
+        if (moneda === 'BOB') {
+          const fondoDisponibleBob = await repo.saldoEconomicoDisponibleBOB(c);
+          if (Math.round(datos.cantidad * 100) > Math.round(Math.max(0, fondoDisponibleBob) * 100)) {
+            throw new AppError(
+              `El monto excede el saldo real disponible del fondo económico en BOB (${formato(Math.max(0, fondoDisponibleBob))} Bs, ya descontados pasajes y asignaciones previas).`,
+              409
+            );
+          }
+        }
       }
 
       const idAsignacion = await repo.insertarAsignacion(c, {

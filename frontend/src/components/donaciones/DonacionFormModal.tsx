@@ -3,11 +3,11 @@ import ModalBase from './ModalBase';
 import FieldError from '../ui/FieldError';
 import { MapaSelectorUbicacion } from './MapaRecojo';
 import { useToast } from '../../context/ToastContext';
+import { useAuth } from '../../hooks/useAuth';
 import donacionApi, { leerError } from '../../api/donacion.api';
 import { descargarComprobante } from '../../utils/comprobantePdf';
 import {
   ETIQUETA_ESTADO_MATERIAL,
-  ETIQUETA_ESTADO_RECOJO,
   ETIQUETA_METODO_PAGO,
   ETIQUETA_TAMANO_CARGA,
   ETIQUETA_TIPO,
@@ -28,12 +28,10 @@ import type {
   DonacionDetalle,
   DonacionFormValores,
   DonanteBusqueda,
-  EstadoRecojo,
   FinanciadoPor,
   TamanoCarga,
   TipoDonacion,
   TipoTransporteRecojo,
-  VoluntarioRecojo,
 } from '../../types/donacion.types';
 import { btnPrimario, btnSecundario, claseEtiqueta, claseInput, claseInputError, claseTituloSeccion } from './estilos';
 
@@ -49,6 +47,11 @@ interface Props {
 }
 
 const TIPOS: TipoDonacion[] = ['ALIMENTO', 'MATERIAL', 'ECONOMICO'];
+const MINIMOS_VOLUNTARIOS: Record<TamanoCarga, number> = {
+  PEQUENO: 1,
+  MEDIANO: 2,
+  GRANDE_PESADO: 3,
+};
 
 const iconoTipo: Record<TipoDonacion, string> = {
   ALIMENTO: 'M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253',
@@ -96,10 +99,15 @@ const Campo = ({ campo, etiqueta, errores, intento, requerido = true, children }
 
 const DonacionFormModal = ({ isOpen, modo, donacion, campanaIdInicial, onClose, onGuardado }: Props) => {
   const { exito, error: toastError } = useToast();
+  const { usuario } = useAuth();
+  const rolesAuth = (usuario?.roles?.length ? usuario.roles : [usuario?.rol || '']).map((r) => r.toLowerCase());
+  const esSoloVoluntario =
+    (rolesAuth.includes('voluntario') || Boolean(usuario?.es_coordinador)) &&
+    !rolesAuth.includes('administrador') &&
+    !rolesAuth.includes('admin');
 
   const [catalogos, setCatalogos] = useState<CatalogosDonacion | null>(null);
   const [campanas, setCampanas] = useState<CampanaResumen[]>([]);
-  const [voluntarios, setVoluntarios] = useState<VoluntarioRecojo[]>([]);
   const [valores, setValores] = useState<DonacionFormValores>(valoresIniciales());
   const [errores, setErrores] = useState<ErroresForm>({});
   const [erroresServidor, setErroresServidor] = useState<string[]>([]);
@@ -172,18 +180,14 @@ const DonacionFormModal = ({ isOpen, modo, donacion, campanaIdInicial, onClose, 
     setOrigenDireccion('CASA');
     setCargandoCat(true);
 
-    const promesas: Promise<unknown>[] = [donacionApi.catalogos(), donacionApi.campanasActivas()];
-    if (esPresencial) promesas.push(donacionApi.voluntariosRecojo().catch(() => []));
-    else if (!edicion) promesas.push(donacionApi.miUbicacion().catch(() => null));
+    const promesas: Promise<unknown>[] = [donacionApi.catalogos(), donacionApi.campanasActivas(), !esPresencial && !edicion ? donacionApi.miUbicacion().catch(() => null) : Promise.resolve(null)];
 
     Promise.all(promesas)
       .then(([cat, camp, extra]) => {
         if (!vivo) return;
         setCatalogos(cat as CatalogosDonacion);
         setCampanas(camp as CampanaResumen[]);
-        if (esPresencial && Array.isArray(extra)) {
-          setVoluntarios(extra as VoluntarioRecojo[]);
-        } else if (!esPresencial && extra && typeof extra === 'object') {
+        if (!esPresencial && extra && typeof extra === 'object') {
           const u = extra as { direccion: string | null; ubi_latitud: number | null; ubi_longitud: number | null };
           const tieneCasa = Boolean(u.direccion || (u.ubi_latitud !== null && u.ubi_longitud !== null));
           setUbicacionCasa({ direccion: u.direccion, lat: u.ubi_latitud, lng: u.ubi_longitud });
@@ -252,17 +256,30 @@ const DonacionFormModal = ({ isOpen, modo, donacion, campanaIdInicial, onClose, 
             campana_id: prev.campana_id,
             ingresar_almacen: valor !== 'ECONOMICO',
             requiere_recojo: prev.requiere_recojo,
-            recojo_voluntario_id: prev.recojo_voluntario_id,
             recojo_direccion: prev.recojo_direccion,
+            recojo_fecha: prev.recojo_fecha,
+            recojo_hora_inicio: prev.recojo_hora_inicio,
+            recojo_hora_fin: prev.recojo_hora_fin,
             recojo_latitud: prev.recojo_latitud,
             recojo_longitud: prev.recojo_longitud,
             recojo_descripcion_carga: prev.recojo_descripcion_carga,
             recojo_tamano_carga: prev.recojo_tamano_carga,
+            recojo_voluntarios_requeridos: prev.recojo_voluntarios_requeridos,
             recojo_tipo_transporte: prev.recojo_tipo_transporte,
             recojo_costo_bob: prev.recojo_costo_bob,
             recojo_financiado_por: prev.recojo_financiado_por,
-            recojo_estado: prev.recojo_estado,
             recojo_observaciones: prev.recojo_observaciones,
+          };
+        }
+        if (campo === 'recojo_tamano_carga') {
+          const tamano = valor as TamanoCarga;
+          return {
+            ...prev,
+            recojo_tamano_carga: tamano,
+            recojo_voluntarios_requeridos: Math.max(
+              prev.recojo_voluntarios_requeridos,
+              MINIMOS_VOLUNTARIOS[tamano]
+            ),
           };
         }
         return { ...prev, [campo]: valor };
@@ -273,12 +290,13 @@ const DonacionFormModal = ({ isOpen, modo, donacion, campanaIdInicial, onClose, 
           const nuevos = validarDonacionForm({ ...valores, [campo]: valor }, catalogos, {
             vencimientoOriginal: donacion?.fecha_vencimiento,
             esPresencial,
+            incluirTransporte: esSoloVoluntario,
           });
           return { ...prevE, [campo]: nuevos[campo] };
         });
       }
     },
-    [intento, catalogos, valores, donacion, esPresencial]
+    [intento, catalogos, valores, donacion, esPresencial, esSoloVoluntario]
   );
 
   const cambiarTransporte = (tipo: TipoTransporteRecojo) => {
@@ -369,13 +387,14 @@ const DonacionFormModal = ({ isOpen, modo, donacion, campanaIdInicial, onClose, 
     const e = validarDonacionForm(valores, catalogos, {
       vencimientoOriginal: donacion?.fecha_vencimiento,
       esPresencial,
+      incluirTransporte: esSoloVoluntario,
     });
     setErrores(e);
     if (Object.keys(e).length > 0) return;
 
     setGuardando(true);
     try {
-      const payload = construirPayload(valores, esPresencial);
+      const payload = construirPayload(valores, esPresencial, esSoloVoluntario);
       if (edicion && donacion) {
         await donacionApi.modificar(donacion.id_donacion, { ...payload, version: donacion.version });
         if (fotos.length) {
@@ -1122,40 +1141,7 @@ const DonacionFormModal = ({ isOpen, modo, donacion, campanaIdInicial, onClose, 
                           </div>
 
                           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                            {esPresencial && (
-                              <>
-                                <div>
-                                  <label htmlFor="f-recojo_voluntario_id" className={claseEtiqueta}>Voluntario que recoge</label>
-                                  <select
-                                    id="f-recojo_voluntario_id"
-                                    value={valores.recojo_voluntario_id}
-                                    onChange={(e) => cambiar('recojo_voluntario_id', e.target.value)}
-                                    className={claseInput}
-                                  >
-                                    <option value="">Asignar luego / Voluntario actual</option>
-                                    {voluntarios.map((v) => (
-                                      <option key={v.id_usuario} value={v.id_usuario}>
-                                        {v.nombre} {v.apellido} {v.telefono ? `(${v.telefono})` : ''}
-                                      </option>
-                                    ))}
-                                  </select>
-                                </div>
-
-                                <div>
-                                  <label htmlFor="f-recojo_estado" className={claseEtiqueta}>Estado del recojo</label>
-                                  <select
-                                    id="f-recojo_estado"
-                                    value={valores.recojo_estado}
-                                    onChange={(e) => cambiar('recojo_estado', e.target.value as EstadoRecojo)}
-                                    className={claseInput}
-                                  >
-                                    {(['PENDIENTE', 'EN_CAMINO', 'RECOGIDA', 'ENTREGADA_ALMACEN'] as EstadoRecojo[]).map((est) => (
-                                      <option key={est} value={est}>{ETIQUETA_ESTADO_RECOJO[est]}</option>
-                                    ))}
-                                  </select>
-                                </div>
-                              </>
-                            )}
+                            {esPresencial && <p className="sm:col-span-2 text-xs text-text-muted">El recojo quedará disponible para que un voluntario lo acepte. El voluntario actualizará su avance desde su panel.</p>}
 
                             <div className="sm:col-span-2">
                               <Campo
@@ -1174,6 +1160,25 @@ const DonacionFormModal = ({ isOpen, modo, donacion, campanaIdInicial, onClose, 
                                   className={cls('recojo_direccion')}
                                 />
                               </Campo>
+                            </div>
+
+                            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3 sm:col-span-2 rounded-xl border border-primary/20 bg-surface-elevated p-3">
+                              <div>
+                                <label htmlFor="f-recojo_fecha" className={claseEtiqueta}>Fecha en que estarás presente *</label>
+                                <input id="f-recojo_fecha" type="date" min={mananaBolivia()} value={valores.recojo_fecha} onChange={(e) => cambiar('recojo_fecha', e.target.value)} className={cls('recojo_fecha')} />
+                                <FieldError error={errores.recojo_fecha} touched={intento} />
+                              </div>
+                              <div>
+                                <label htmlFor="f-recojo_hora_inicio" className={claseEtiqueta}>Disponible desde *</label>
+                                <input id="f-recojo_hora_inicio" type="time" value={valores.recojo_hora_inicio} onChange={(e) => cambiar('recojo_hora_inicio', e.target.value)} className={claseInput} />
+                                <FieldError error={errores.recojo_hora_inicio} touched={intento} />
+                              </div>
+                              <div>
+                                <label htmlFor="f-recojo_hora_fin" className={claseEtiqueta}>Disponible hasta *</label>
+                                <input id="f-recojo_hora_fin" type="time" value={valores.recojo_hora_fin} onChange={(e) => cambiar('recojo_hora_fin', e.target.value)} className={claseInput} />
+                                <FieldError error={errores.recojo_hora_fin} touched={intento} />
+                              </div>
+                              <p className="sm:col-span-3 text-xs text-text-muted">El voluntario coordinará el recojo dentro de este horario. Asegúrate de que alguien pueda entregar la donación.</p>
                             </div>
 
                             <div className="sm:col-span-2">
@@ -1212,6 +1217,24 @@ const DonacionFormModal = ({ isOpen, modo, donacion, campanaIdInicial, onClose, 
                                 ))}
                               </select>
                             </div>
+                            <div>
+                              <label htmlFor="f-recojo_voluntarios_requeridos" className={claseEtiqueta}>Voluntarios necesarios *</label>
+                              <input
+                                id="f-recojo_voluntarios_requeridos"
+                                type="number"
+                                min={MINIMOS_VOLUNTARIOS[valores.recojo_tamano_carga]}
+                                max="10"
+                                step="1"
+                                required
+                                value={valores.recojo_voluntarios_requeridos}
+                                onChange={(e) => cambiar('recojo_voluntarios_requeridos', Number(e.target.value))}
+                                className={cls('recojo_voluntarios_requeridos')}
+                              />
+                              <FieldError error={errores.recojo_voluntarios_requeridos} touched={intento} />
+                              <p className="mt-1 text-[11px] text-text-muted">
+                                Mínimo sugerido: {MINIMOS_VOLUNTARIOS[valores.recojo_tamano_carga]} para esta carga.
+                              </p>
+                            </div>
                           </div>
 
                           {valores.recojo_tamano_carga === 'GRANDE_PESADO' && (
@@ -1220,13 +1243,11 @@ const DonacionFormModal = ({ isOpen, modo, donacion, campanaIdInicial, onClose, 
                             </p>
                           )}
 
-                          {!esPresencial && (
-                            <p className="rounded-xl border border-border bg-surface-elevated px-3 py-2 text-xs text-text-muted">
-                              ℹ️ Un administrador o voluntario verá este punto en el <strong>Mapa de recojos</strong> y asignará al voluntario y medio de transporte adecuado.
+                          {!esSoloVoluntario ? (
+                            <p className="rounded-xl border border-border bg-surface-elevated px-3 py-2.5 text-xs text-text-muted">
+                              ℹ️ El medio de transporte, el gasto real de pasajes y el estado del recojo (<strong>En camino → Recogida → Entregada en almacén</strong>) serán registrados directamente por el <strong>voluntario</strong> que vaya a recoger la donación.
                             </p>
-                          )}
-
-                          {esPresencial && (
+                          ) : (
                             <>
                               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                                 <div className="sm:col-span-2">
@@ -1282,7 +1303,7 @@ const DonacionFormModal = ({ isOpen, modo, donacion, campanaIdInicial, onClose, 
 
                               {!transporteSinCosto && Number(valores.recojo_costo_bob) > 0 && (
                                 <div className="rounded-xl border border-border bg-surface-elevated p-3 space-y-2">
-                                  <p className={claseEtiqueta}>¿Quién cubrió el gasto de transporte? *</p>
+                                  <p className={claseEtiqueta}>¿Quién cubrirá el gasto de transporte? *</p>
                                   <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                                     <label className={`flex cursor-pointer items-start gap-2.5 rounded-xl border p-3 text-xs ${valores.recojo_financiado_por === 'DONANTE' ? 'border-primary bg-primary-soft' : 'border-border bg-surface'}`}>
                                       <input
@@ -1293,7 +1314,7 @@ const DonacionFormModal = ({ isOpen, modo, donacion, campanaIdInicial, onClose, 
                                         className="mt-0.5 accent-primary"
                                       />
                                       <span>
-                                        <strong className="block text-text">El donante entregó el dinero al voluntario</strong>
+                                        <strong className="block text-text">Lo cubre el donante</strong>
                                         <span className="text-text-muted">Queda registrado sin descontar de la caja de la asociación.</span>
                                       </span>
                                     </label>
@@ -1306,7 +1327,7 @@ const DonacionFormModal = ({ isOpen, modo, donacion, campanaIdInicial, onClose, 
                                         className="mt-0.5 accent-primary"
                                       />
                                       <span>
-                                        <strong className="block text-text">Lo cubre la asociación (descontar de donaciones en dinero)</strong>
+                                        <strong className="block text-text">Lo cubre la asociación (sujeto a saldo disponible)</strong>
                                         <span className="text-text-muted">Se descuenta del fondo en BOB con descripción "Pasaje para recojo...".</span>
                                       </span>
                                     </label>
@@ -1318,7 +1339,7 @@ const DonacionFormModal = ({ isOpen, modo, donacion, campanaIdInicial, onClose, 
                           )}
 
                           <div>
-                            <label htmlFor="f-recojo_observaciones" className={claseEtiqueta}>Observaciones / horario de recojo (opcional)</label>
+                            <label htmlFor="f-recojo_observaciones" className={claseEtiqueta}>Indicaciones adicionales para el voluntario (opcional)</label>
                             <input
                               id="f-recojo_observaciones"
                               type="text"

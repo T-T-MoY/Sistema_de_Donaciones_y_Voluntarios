@@ -136,19 +136,30 @@ interface MapaRecojosListaProps {
   altura?: string;
   soloLectura?: boolean;
   etiqueta?: string;
+  donacionDestacadaId?: number | null;
 }
 
-export const MapaRecojosLista = ({ recojos, altura = '420px' }: MapaRecojosListaProps) => {
+export const MapaRecojosLista = ({
+  recojos,
+  altura = '420px',
+  donacionDestacadaId = null,
+}: MapaRecojosListaProps) => {
   const conCoords = recojos.filter((r) => r.latitud !== null && r.longitud !== null);
-  const centro: [number, number] =
-    conCoords.length > 0 ? [conCoords[0].latitud!, conCoords[0].longitud!] : CENTRO_LA_PAZ;
+  const destacada = donacionDestacadaId
+    ? conCoords.find((r) => r.id_donacion === donacionDestacadaId)
+    : null;
+  const centro: [number, number] = destacada
+    ? [destacada.latitud!, destacada.longitud!]
+    : conCoords.length > 0
+      ? [conCoords[0].latitud!, conCoords[0].longitud!]
+      : CENTRO_LA_PAZ;
 
   return (
     <div
       className="relative z-0 overflow-hidden rounded-2xl border border-border bg-surface-elevated shadow-soft"
       style={{ height: altura, width: '100%' }}
     >
-      <MapContainer center={centro} zoom={13} scrollWheelZoom style={{ height: '100%', width: '100%' }}>
+      <MapContainer center={centro} zoom={destacada ? 15 : 13} scrollWheelZoom style={{ height: '100%', width: '100%' }}>
         <ResizeMap />
         <Recenter center={centro} />
         <TileLayer

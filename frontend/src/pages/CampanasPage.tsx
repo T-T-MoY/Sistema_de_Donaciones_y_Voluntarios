@@ -17,6 +17,7 @@ import type {
 } from '../types/campana.types';
 import type { SolicitudAyuda } from '../types/ayuda.types';
 import { useNavigate, useSearchParams } from 'react-router-dom';
+import { ETIQUETA_TRANSPORTE } from '../utils/donacionFormat';
 
 interface DonacionHistorial {
   id_donacion: number;
@@ -435,9 +436,31 @@ export default function CampanasPage() {
       const vols = await campanaApi.listarVoluntariosActividad(act.id_actividad);
       setVoluntariosActividad(vols);
     } catch (err: any) {
-      alert('Error al cargar la lista de voluntarios de la actividad');
+      alert(err.response?.data?.error || 'Error al cargar la lista de voluntarios de la actividad');
+      setModalAsistenciaActividad(null);
     } finally {
       setCargandoVoluntarios(false);
+    }
+  };
+
+  const revisarSolicitudVoluntario = async (
+    part: ParticipacionItem,
+    decision: 'Confirmado' | 'Rechazado'
+  ) => {
+    try {
+      await campanaApi.revisarSolicitudActividad(part.id_participacion, decision);
+      notificar(
+        decision === 'Confirmado'
+          ? `Solicitud aceptada: ${part.voluntario_nombre} fue habilitado para la actividad.`
+          : `Solicitud rechazada para ${part.voluntario_nombre}.`
+      );
+      if (modalAsistenciaActividad) {
+        const vols = await campanaApi.listarVoluntariosActividad(modalAsistenciaActividad.id_actividad);
+        setVoluntariosActividad(vols);
+      }
+      cargarTodo();
+    } catch (err: any) {
+      alert(err.response?.data?.error || 'No se pudo procesar la solicitud del voluntario');
     }
   };
 
@@ -1179,6 +1202,20 @@ export default function CampanasPage() {
                                     Donante: {act.donacion.donante_nombre}
                                   </div>
                                 )}
+                                <div className="text-text-muted dark:text-text-subtle">
+                                  Carga: {act.donacion.recojo.descripcion_carga} · {act.donacion.recojo.tamano_carga}
+                                </div>
+                                <div className="text-text-muted dark:text-text-subtle">
+                                  Transporte estimado: {ETIQUETA_TRANSPORTE[act.donacion.recojo.tipo_transporte as keyof typeof ETIQUETA_TRANSPORTE]} · {act.donacion.recojo.costo_transporte_bob.toFixed(2)} Bs
+                                  {act.donacion.recojo.financiado_por === 'DONANTE'
+                                    ? ' (donante)'
+                                    : act.donacion.recojo.financiado_por === 'ASOCIACION'
+                                      ? ' (asociación)'
+                                      : ' (sin costo)'}
+                                </div>
+                                <div className="text-text-muted dark:text-text-subtle">
+                                  Equipo requerido: {act.voluntarios_inscritos ?? 0} / {act.donacion.recojo.voluntarios_requeridos} voluntarios · horario del donante: {act.donacion.recojo.hora_inicio} a {act.donacion.recojo.hora_fin}
+                                </div>
                                 {act.donacion.recojo.voluntario_nombre && (
                                   <div className="text-success dark:text-success font-semibold">
                                     Voluntario asignado: {act.donacion.recojo.voluntario_nombre}
@@ -1204,6 +1241,32 @@ export default function CampanasPage() {
                         </div>
 
                         <div className="space-y-2 pt-3 border-t border-border/80 dark:border-border">
+                          {act.es_recoleccion && act.donacion?.recojo && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (esAdmin || esVoluntario || esCoordinador) {
+                                  navigate(`/donaciones?seccion=mapa_recojos&donacionId=${act.donacion!.id_donacion}`);
+                                } else if (
+                                  act.donacion?.recojo?.latitud !== null &&
+                                  act.donacion?.recojo?.longitud !== null
+                                ) {
+                                  window.open(
+                                    `https://www.google.com/maps?q=${act.donacion!.recojo!.latitud},${act.donacion!.recojo!.longitud}`,
+                                    '_blank',
+                                    'noopener,noreferrer'
+                                  );
+                                } else {
+                                  navigate('/donaciones');
+                                }
+                              }}
+                              className="press w-full py-2 px-3 rounded-xl text-xs font-semibold border border-primary/35 bg-primary-soft/60 hover:bg-primary-soft text-primary inline-flex items-center justify-center gap-1.5"
+                            >
+                              {Icono.pin}
+                              <span>Más información · Ver ubicación en mapa</span>
+                            </button>
+                          )}
+
                           {/* Botón de inscripción para el usuario */}
                           {solicitudPendiente ? (
                             <div className="flex items-center justify-between bg-warning-soft dark:bg-warning-soft/60 border border-warning/25 p-2.5 rounded-xl">
@@ -1906,7 +1969,9 @@ export default function CampanasPage() {
               <div className="flex justify-between items-start mb-4">
                 <div>
                   <span className="text-[11px] font-bold text-primary dark:text-primary-hover uppercase tracking-wider">
-                    Control y Acreditación de Voluntarios
+                    {modalAsistenciaActividad.es_recoleccion
+                      ? 'Solicitudes de Voluntarios para Recojo'
+                      : 'Gestión y Control de Voluntarios'}
                   </span>
                   <h3 className="text-xl font-bold text-text dark:text-text mt-1">{modalAsistenciaActividad.nombre}</h3>
                   <p className="text-xs text-text-muted dark:text-text-subtle flex flex-wrap items-center gap-3 mt-1 tabular-nums">
@@ -1942,32 +2007,55 @@ export default function CampanasPage() {
                     </div>
 
                     <div className="flex items-center gap-2 shrink-0">
-                      {v.asistio ? (
+                      {v.asistio || v.estado === 'Asistio' ? (
+                        <span className="px-3 py-1 rounded-full text-xs font-bold bg-success-soft text-success dark:bg-success-soft dark:text-success tabular-nums">
+                          ✓ Completado / Asistió ({v.horas_acreditadas} hrs)
+                        </span>
+                      ) : v.estado === 'Confirmado' || v.estado === 'Inscrito' ? (
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-success-soft text-success">
+                            ✓ Aceptado
+                          </span>
+                          {!modalAsistenciaActividad.es_recoleccion && (
+                            <button
+                              onClick={() => marcarAsistenciaVoluntario(v, true)}
+                              className="press px-2.5 py-1.5 bg-primary hover:bg-primary-hover text-on-primary rounded-lg text-xs font-semibold shadow-soft"
+                            >
+                              Acreditar asistencia
+                            </button>
+                          )}
+                          <button
+                            onClick={() => revisarSolicitudVoluntario(v, 'Rechazado')}
+                            className="press px-2.5 py-1.5 bg-error-soft hover:bg-error-soft/80 text-error rounded-lg text-xs font-semibold border border-error/25"
+                          >
+                            Rechazar
+                          </button>
+                        </div>
+                      ) : v.estado === 'Rechazado' ? (
                         <div className="flex items-center gap-2">
-                          <span className="px-3 py-1 rounded-full text-xs font-bold bg-success-soft text-success dark:bg-success-soft dark:text-success tabular-nums">
-                            ✓ Asistió ({v.horas_acreditadas} hrs)
+                          <span className="px-2.5 py-1 rounded-full text-xs font-bold bg-error-soft text-error">
+                            ✕ Rechazado
                           </span>
                           <button
-                            onClick={() => marcarAsistenciaVoluntario(v, false)}
-                            className="press px-2 py-1 text-xs text-error dark:text-error hover:underline"
-                            title="Desmarcar o rectificar asistencia"
+                            onClick={() => revisarSolicitudVoluntario(v, 'Confirmado')}
+                            className="press px-2.5 py-1.5 bg-primary hover:bg-primary-hover text-on-primary rounded-lg text-xs font-semibold shadow-soft"
                           >
-                            Modificar
+                            Aceptar
                           </button>
                         </div>
                       ) : (
                         <div className="flex gap-2">
                           <button
-                            onClick={() => marcarAsistenciaVoluntario(v, true)}
+                            onClick={() => revisarSolicitudVoluntario(v, 'Confirmado')}
                             className="press px-3 py-1.5 bg-primary hover:bg-primary-hover text-on-primary rounded-lg text-xs font-semibold shadow-soft"
                           >
-                            Marcar Asistió
+                            Aceptar
                           </button>
                           <button
-                            onClick={() => marcarAsistenciaVoluntario(v, false)}
-                            className="press px-3 py-1.5 bg-surface-elevated dark:bg-surface-elevated hover:bg-surface-inset/70 text-text dark:text-text-subtle rounded-lg text-xs font-semibold border border-border/70"
+                            onClick={() => revisarSolicitudVoluntario(v, 'Rechazado')}
+                            className="press px-3 py-1.5 bg-error-soft hover:bg-error-soft/80 text-error rounded-lg text-xs font-semibold border border-error/25"
                           >
-                            No Asistió
+                            Rechazar
                           </button>
                         </div>
                       )}
@@ -1978,7 +2066,11 @@ export default function CampanasPage() {
             )}
 
             <div className="mt-6 pt-4 border-t border-border dark:border-border flex flex-col sm:flex-row justify-between items-stretch sm:items-center gap-3 text-xs text-text-muted dark:text-text-subtle">
-              <span>* Al confirmar asistencia, la base de datos promueve automáticamente al usuario a Voluntario Aprobado.</span>
+              <span>
+                {modalAsistenciaActividad.es_recoleccion
+                  ? '* Al aceptar la solicitud, el voluntario queda habilitado para ir al recojo, registrar su transporte/pasajes y actualizar el estado en tiempo real.'
+                  : '* Acepta o rechaza las solicitudes de los voluntarios para esta actividad.'}
+              </span>
               <button
                 onClick={() => setModalAsistenciaActividad(null)}
                 className="press w-full sm:w-auto min-h-[44px] px-4 py-2 bg-surface-elevated dark:bg-surface-elevated hover:bg-surface-inset/70 text-text dark:text-text-muted rounded-xl font-semibold border border-border/70"

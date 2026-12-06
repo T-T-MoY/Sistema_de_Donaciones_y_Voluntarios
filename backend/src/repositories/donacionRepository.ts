@@ -26,6 +26,9 @@ import type {
   EstanteAlmacen,
   FiltrosAsignacion,
   FiltrosDonacion,
+  FondoEconomicoResumen,
+  FondoMonedaResumen,
+  FondoMovimientoItem,
   GastoRecojoItem,
   Modalidad,
   Paginado,
@@ -68,6 +71,7 @@ const FROM_BASE = `
   LEFT JOIN usuario ud ON ud.id_usuario = d.donante_usuario_id
   LEFT JOIN usuario uv_l ON uv_l.id_usuario = d.voluntario_usuario_id
   LEFT JOIN donacion_recojo rec ON rec.id_donacion = d.id_donacion
+  LEFT JOIN usuario uv_rec ON uv_rec.id_usuario = rec.voluntario_usuario_id
   LEFT JOIN detalle_alimento  da  ON da.id_donacion = d.id_donacion
   LEFT JOIN detalle_material  dm  ON dm.id_donacion = d.id_donacion
   LEFT JOIN detalle_economico de  ON de.id_donacion = d.id_donacion
@@ -90,10 +94,13 @@ const COLS_LISTA = `
   d.campana_id, c.nombre AS campana_nombre, d.estado, d.version,
   d.donante_usuario_id,
   CASE WHEN d.es_anonima THEN 'Donante Anónimo' ELSE (ud.nombre || ' ' || ud.apellido) END AS donante_nombre,
-  d.voluntario_usuario_id,
-  (uv_l.nombre || ' ' || uv_l.apellido) AS voluntario_nombre,
+  COALESCE(rec.voluntario_usuario_id, d.voluntario_usuario_id) AS voluntario_usuario_id,
+  COALESCE(uv_rec.nombre || ' ' || uv_rec.apellido, uv_l.nombre || ' ' || uv_l.apellido) AS voluntario_nombre,
   (rec.id_recojo IS NOT NULL) AS tiene_recojo,
   rec.estado_recojo,
+  rec.tipo_transporte AS recojo_tipo_transporte,
+  rec.costo_transporte_bob AS recojo_costo_bob,
+  rec.financiado_por AS recojo_financiado_por,
   asg.asignada AS cantidad_asignada,
   (d.cantidad_recibida - asg.asignada) AS saldo,
   (SELECT SUM(x.cantidad) FROM asignacion_donacion x
@@ -211,6 +218,9 @@ const mapearLista = (r: Fila): DonacionListaItem => ({
   voluntario_nombre: (r.voluntario_nombre as string | null) ?? null,
   tiene_recojo: Boolean(r.tiene_recojo),
   estado_recojo: (r.estado_recojo as EstadoRecojo | null) ?? null,
+  recojo_tipo_transporte: (r.recojo_tipo_transporte as DonacionListaItem['recojo_tipo_transporte']) ?? null,
+  recojo_costo_bob: r.recojo_costo_bob !== null && r.recojo_costo_bob !== undefined ? Number(r.recojo_costo_bob) : null,
+  recojo_financiado_por: (r.recojo_financiado_por as DonacionListaItem['recojo_financiado_por']) ?? null,
   cantidad_asignada: num(r.cantidad_asignada),
   saldo: num(r.saldo),
   cantidad_beneficiario: num(r.cantidad_beneficiario),
@@ -239,7 +249,12 @@ const mapearRecojo = (r: Fila): RecojoDetalle => ({
   donacion_codigo: r.donacion_codigo ? String(r.donacion_codigo) : undefined,
   voluntario_usuario_id: num(r.voluntario_usuario_id),
   voluntario_nombre: (r.voluntario_nombre as string | null) ?? null,
+  voluntarios_requeridos: Number(r.voluntarios_requeridos ?? 1),
+  voluntarios_inscritos: Number(r.voluntarios_inscritos ?? 0),
   direccion_recojo: String(r.direccion_recojo),
+  fecha_programada: String(r.fecha_programada).slice(0, 10),
+  hora_inicio: String(r.hora_inicio).slice(0, 5),
+  hora_fin: String(r.hora_fin).slice(0, 5),
   latitud: num(r.latitud),
   longitud: num(r.longitud),
   descripcion_carga: String(r.descripcion_carga),
@@ -251,7 +266,9 @@ const mapearRecojo = (r: Fila): RecojoDetalle => ({
   fecha_recojo: (r.fecha_recojo as string | null) ?? null,
   observaciones: (r.observaciones as string | null) ?? null,
   donante_nombre: (r.donante_nombre as string | null) ?? null,
+  campana_nombre: (r.campana_nombre as string | null) ?? null,
   tipo_donacion: r.tipo_donacion ? (r.tipo_donacion as TipoDonacion) : undefined,
+  mi_participacion_estado: (r.mi_participacion_estado as string | null) ?? null,
 });
 
 export const donacionRepository = {
@@ -538,6 +555,189 @@ export const donacionRepository = {
     return r.rows.map((x: { correo: string }) => x.correo);
   },
 
+  async obtenerMonedaEconomica(client: Db, idDonacion: number): Promise<string | null> {
+    const r = await client.query(
+      `SELECT TRIM(moneda_codigo) AS moneda FROM detalle_economico WHERE id_donacion = $1`,
+      [idDonacion]
+    );
+    return r.rows[0]?.moneda ? String(r.rows[0].moneda) : null;
+  },
+
+  async obtenerFondoEconomico(): Promise<FondoEconomicoResumen> {
+    const [ingresosRes, benefRes, pasajesRes, movsRes] = await Promise.all([
+      pool.query(`
+        SELECT TRIM(de.moneda_codigo) AS moneda,
+               COALESCE(SUM(d.cantidad), 0) AS total_donado,
+               COALESCE(SUM(d.cantidad_recibida), 0) AS total_recibido,
+               COUNT(d.id_donacion)::int AS cantidad_donaciones
+          FROM donacion d
+          JOIN detalle_economico de ON de.id_donacion = d.id_donacion
+         WHERE d.tipo_donacion = 'ECONOMICO'
+           AND d.estado <> 'ANULADA'
+         GROUP BY TRIM(de.moneda_codigo)
+         ORDER BY TRIM(de.moneda_codigo) ASC
+      `),
+      pool.query(`
+        SELECT TRIM(de.moneda_codigo) AS moneda,
+               COALESCE(SUM(a.cantidad), 0) AS descontado_beneficiarios,
+               COUNT(a.id_asignacion)::int AS cantidad_beneficiarios
+          FROM asignacion_donacion a
+          JOIN donacion d ON d.id_donacion = a.donacion_id
+          JOIN detalle_economico de ON de.id_donacion = d.id_donacion
+         WHERE a.estado = 'ACTIVA'
+           AND d.tipo_donacion = 'ECONOMICO'
+           AND d.estado <> 'ANULADA'
+         GROUP BY TRIM(de.moneda_codigo)
+      `),
+      pool.query(`
+        SELECT COALESCE(SUM(g.monto_bob), 0) AS descontado_pasajes,
+               COUNT(g.id_gasto)::int AS cantidad_pasajes
+          FROM donacion_gasto_recojo g
+          JOIN donacion d ON d.id_donacion = g.id_donacion
+         WHERE d.estado <> 'ANULADA'
+      `),
+      pool.query(`
+        SELECT id_movimiento, tipo, ${TS('fecha_ord')} AS fecha,
+               donacion_id, donacion_codigo, moneda, monto, concepto, actor_nombre, referencia
+          FROM (
+            SELECT ('ING-' || r.id_recepcion::text) AS id_movimiento,
+                   'INGRESO'::text AS tipo,
+                   r.fecha_recepcion AS fecha_ord,
+                   d.id_donacion AS donacion_id,
+                   d.codigo AS donacion_codigo,
+                   TRIM(de.moneda_codigo) AS moneda,
+                   r.cantidad_aceptada AS monto,
+                   COALESCE(
+                     NULLIF(TRIM(ca.nombre), ''),
+                     'Fondo general de la asociación'
+                   ) || COALESCE(' · ' || NULLIF(TRIM(r.metodo_pago), ''), '') AS concepto,
+                   CASE
+                     WHEN d.es_anonima THEN 'Donante Anónimo'
+                     ELSE (ud.nombre || ' ' || ud.apellido)
+                   END AS actor_nombre,
+                   COALESCE(r.referencia, de.referencia_pago) AS referencia
+              FROM donacion_recepciones r
+              JOIN donacion d ON d.id_donacion = r.donacion_id
+              JOIN detalle_economico de ON de.id_donacion = d.id_donacion
+              LEFT JOIN usuario ud ON ud.id_usuario = d.donante_usuario_id
+              LEFT JOIN campana ca ON ca.id_campana = d.campana_id
+             WHERE r.tipo_recepcion = 'DINERO'
+               AND r.cantidad_aceptada > 0
+               AND r.estado <> 'RECHAZADA'
+               AND d.estado <> 'ANULADA'
+
+            UNION ALL
+
+            SELECT ('PAS-' || g.id_gasto::text) AS id_movimiento,
+                   'EGRESO_PASAJE'::text AS tipo,
+                   g.fecha_gasto AS fecha_ord,
+                   d.id_donacion AS donacion_id,
+                   d.codigo AS donacion_codigo,
+                   'BOB'::text AS moneda,
+                   g.monto_bob AS monto,
+                   g.descripcion AS concepto,
+                   COALESCE(uv.nombre || ' ' || uv.apellido, 'Voluntario de recojo') AS actor_nombre,
+                   NULL::text AS referencia
+              FROM donacion_gasto_recojo g
+              JOIN donacion d ON d.id_donacion = g.id_donacion
+              LEFT JOIN usuario uv ON uv.id_usuario = g.voluntario_usuario_id
+             WHERE d.estado <> 'ANULADA'
+
+            UNION ALL
+
+            SELECT ('BEN-' || a.id_asignacion::text) AS id_movimiento,
+                   'EGRESO_BENEFICIARIO'::text AS tipo,
+                   a.fecha_asignacion AS fecha_ord,
+                   d.id_donacion AS donacion_id,
+                   d.codigo AS donacion_codigo,
+                   TRIM(de.moneda_codigo) AS moneda,
+                   a.cantidad AS monto,
+                   COALESCE(
+                     NULLIF(TRIM(a.observaciones), ''),
+                     'Asignación económica a beneficiario'
+                   ) AS concepto,
+                   (ub.nombre || ' ' || ub.apellido) AS actor_nombre,
+                   CASE WHEN a.solicitud_ayuda_id IS NOT NULL THEN 'SOL-' || a.solicitud_ayuda_id::text ELSE NULL END AS referencia
+              FROM asignacion_donacion a
+              JOIN donacion d ON d.id_donacion = a.donacion_id
+              JOIN detalle_economico de ON de.id_donacion = d.id_donacion
+              JOIN usuario ub ON ub.id_usuario = a.beneficiario_usuario_id
+             WHERE a.estado = 'ACTIVA'
+               AND d.tipo_donacion = 'ECONOMICO'
+               AND d.estado <> 'ANULADA'
+          ) mov
+         ORDER BY fecha_ord DESC, id_movimiento DESC
+         LIMIT 100
+      `),
+    ]);
+
+    const mapaMonedas = new Map<string, FondoMonedaResumen>();
+    const asegurar = (moneda: string): FondoMonedaResumen => {
+      if (!mapaMonedas.has(moneda)) {
+        mapaMonedas.set(moneda, {
+          moneda,
+          total_donado: 0,
+          total_recibido: 0,
+          pendiente_confirmar: 0,
+          descontado_pasajes: 0,
+          descontado_beneficiarios: 0,
+          saldo_disponible: 0,
+          cantidad_donaciones: 0,
+          cantidad_pasajes: 0,
+          cantidad_beneficiarios: 0,
+        });
+      }
+      return mapaMonedas.get(moneda)!;
+    };
+
+    // Siempre incluir BOB como moneda principal de caja
+    asegurar('BOB');
+
+    for (const row of ingresosRes.rows) {
+      const m = asegurar(String(row.moneda));
+      m.total_donado = numReq(row.total_donado);
+      m.total_recibido = numReq(row.total_recibido);
+      m.pendiente_confirmar = Math.max(0, Math.round((m.total_donado - m.total_recibido) * 100) / 100);
+      m.cantidad_donaciones = Number(row.cantidad_donaciones || 0);
+    }
+
+    for (const row of benefRes.rows) {
+      const m = asegurar(String(row.moneda));
+      m.descontado_beneficiarios = numReq(row.descontado_beneficiarios);
+      m.cantidad_beneficiarios = Number(row.cantidad_beneficiarios || 0);
+    }
+
+    const bob = asegurar('BOB');
+    bob.descontado_pasajes = numReq(pasajesRes.rows[0]?.descontado_pasajes);
+    bob.cantidad_pasajes = Number(pasajesRes.rows[0]?.cantidad_pasajes || 0);
+
+    const resumen_monedas = [...mapaMonedas.values()]
+      .map((m) => ({
+        ...m,
+        saldo_disponible: Math.round((m.total_recibido - m.descontado_pasajes - m.descontado_beneficiarios) * 100) / 100,
+      }))
+      .sort((a, b) => (a.moneda === 'BOB' ? -1 : b.moneda === 'BOB' ? 1 : a.moneda.localeCompare(b.moneda)));
+
+    const movimientos: FondoMovimientoItem[] = movsRes.rows.map((x: Fila) => ({
+      id_movimiento: String(x.id_movimiento),
+      tipo: x.tipo as FondoMovimientoItem['tipo'],
+      fecha: String(x.fecha),
+      donacion_id: Number(x.donacion_id),
+      donacion_codigo: String(x.donacion_codigo),
+      moneda: String(x.moneda),
+      monto: numReq(x.monto),
+      concepto: String(x.concepto),
+      actor_nombre: (x.actor_nombre as string | null) ?? null,
+      referencia: (x.referencia as string | null) ?? null,
+    }));
+
+    return {
+      resumen_monedas,
+      movimientos,
+      actualizado_en: new Date().toISOString(),
+    };
+  },
+
   async saldoEconomicoDisponibleBOB(client?: Db): Promise<number> {
     const r = await db(client).query(`
       SELECT
@@ -559,7 +759,10 @@ export const donacionRepository = {
              AND TRIM(de.moneda_codigo) = 'BOB'
         ), 0)
         - COALESCE((
-          SELECT SUM(g.monto_bob) FROM donacion_gasto_recojo g
+          SELECT SUM(g.monto_bob)
+            FROM donacion_gasto_recojo g
+            JOIN donacion dg ON dg.id_donacion = g.id_donacion
+           WHERE dg.estado <> 'ANULADA'
         ), 0) AS disponible
     `);
     return numReq(r.rows[0]?.disponible);
@@ -569,15 +772,18 @@ export const donacionRepository = {
     const marcarFecha = r.estado_recojo === 'RECOGIDA' || r.estado_recojo === 'ENTREGADA_ALMACEN';
     const res = await client.query(
       `INSERT INTO donacion_recojo (
-         id_donacion, voluntario_usuario_id, direccion_recojo, latitud, longitud,
+         id_donacion, voluntario_usuario_id, direccion_recojo, fecha_programada, hora_inicio, hora_fin, latitud, longitud,
          descripcion_carga, tamano_carga, tipo_transporte, costo_transporte_bob,
          financiado_por, estado_recojo, fecha_recojo, observaciones
-       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,${marcarFecha ? AHORA : 'NULL'},$12)
+       ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,${marcarFecha ? AHORA : 'NULL'},$15)
        RETURNING id_recojo`,
       [
         idDonacion,
         r.voluntario_usuario_id,
         r.direccion_recojo,
+        r.fecha_programada,
+        r.hora_inicio,
+        r.hora_fin,
         r.latitud,
         r.longitud,
         r.descripcion_carga,
@@ -606,23 +812,39 @@ export const donacionRepository = {
     return Number(res.rows[0].id_gasto);
   },
 
-  async obtenerRecojoPorDonacion(idDonacion: number, client?: Db): Promise<RecojoDetalle | null> {
+  async obtenerRecojoPorDonacion(idDonacion: number, client?: Db, actorUsuarioId?: number): Promise<RecojoDetalle | null> {
     const r = await db(client).query(
       `SELECT rec.id_recojo, rec.id_donacion, d.codigo AS donacion_codigo,
               rec.voluntario_usuario_id,
               (uv.nombre || ' ' || uv.apellido) AS voluntario_nombre,
-              rec.direccion_recojo, rec.latitud, rec.longitud,
+              rec.direccion_recojo, rec.fecha_programada, rec.hora_inicio, rec.hora_fin, rec.latitud, rec.longitud,
               rec.descripcion_carga, rec.tamano_carga, rec.tipo_transporte,
               rec.costo_transporte_bob, rec.financiado_por, rec.estado_recojo,
               ${TS('rec.fecha_recojo')} AS fecha_recojo, rec.observaciones,
               CASE WHEN d.es_anonima THEN 'Donante Anónimo' ELSE (ud.nombre || ' ' || ud.apellido) END AS donante_nombre,
-              d.tipo_donacion
+              ca.nombre AS campana_nombre, d.tipo_donacion,
+              COALESCE(act.max_voluntarios, 1) AS voluntarios_requeridos,
+              COALESCE(act.inscritos, 0) AS voluntarios_inscritos,
+              act.mi_estado AS mi_participacion_estado
          FROM donacion_recojo rec
          JOIN donacion d ON d.id_donacion = rec.id_donacion
          LEFT JOIN usuario uv ON uv.id_usuario = rec.voluntario_usuario_id
          LEFT JOIN usuario ud ON ud.id_usuario = d.donante_usuario_id
+         LEFT JOIN campana ca ON ca.id_campana = d.campana_id
+         LEFT JOIN LATERAL (
+           SELECT a.max_voluntarios,
+                  COUNT(p.id_participacion) FILTER (
+                    WHERE p.estado IN ('Inscrito', 'Confirmado', 'Asistio')
+                  )::int AS inscritos,
+                  MAX(CASE WHEN p.id_voluntario = $2 THEN p.estado END) AS mi_estado
+             FROM actividad a
+             LEFT JOIN participa p ON p.id_actividad = a.id_actividad
+            WHERE a.id_donacion = d.id_donacion AND a.es_recoleccion
+            GROUP BY a.id_actividad
+            LIMIT 1
+         ) act ON TRUE
         WHERE rec.id_donacion = $1`,
-      [idDonacion]
+      [idDonacion, actorUsuarioId ?? -1]
     );
     return r.rows[0] ? mapearRecojo(r.rows[0] as Fila) : null;
   },
@@ -636,6 +858,100 @@ export const donacionRepository = {
   async existeGastoPorRecojo(client: Db, idRecojo: number): Promise<boolean> {
     const r = await client.query(`SELECT 1 FROM donacion_gasto_recojo WHERE id_recojo = $1`, [idRecojo]);
     return r.rowCount === 1;
+  },
+
+  async obtenerMontoGastoPorRecojo(client: Db, idRecojo: number): Promise<number> {
+    const r = await client.query(`SELECT monto_bob FROM donacion_gasto_recojo WHERE id_recojo = $1`, [idRecojo]);
+    return r.rows[0] ? Number(r.rows[0].monto_bob) : 0;
+  },
+
+  async actualizarGastoRecojo(
+    client: Db,
+    p: { id_recojo: number; voluntario_usuario_id: number | null; monto_bob: number; descripcion: string }
+  ): Promise<void> {
+    await client.query(
+      `UPDATE donacion_gasto_recojo
+          SET monto_bob = $2,
+              descripcion = $3,
+              voluntario_usuario_id = COALESCE($4, voluntario_usuario_id)
+        WHERE id_recojo = $1`,
+      [p.id_recojo, p.monto_bob, p.descripcion, p.voluntario_usuario_id]
+    );
+  },
+
+  async eliminarGastoRecojo(client: Db, idRecojo: number): Promise<void> {
+    await client.query(`DELETE FROM donacion_gasto_recojo WHERE id_recojo = $1`, [idRecojo]);
+  },
+
+  async esVoluntarioConfirmadoEnRecojo(client: Db, idDonacion: number, idVoluntario: number): Promise<boolean> {
+    const r = await client.query(
+      `SELECT 1
+         FROM actividad a
+         JOIN participa p ON p.id_actividad = a.id_actividad
+        WHERE a.id_donacion = $1
+          AND a.es_recoleccion = TRUE
+          AND p.id_voluntario = $2
+          AND p.estado IN ('Inscrito', 'Confirmado', 'Asistio')
+        LIMIT 1`,
+      [idDonacion, idVoluntario]
+    );
+    return (r.rowCount ?? 0) > 0;
+  },
+
+  async marcarAsistenciaRecojoCompletado(client: Db, idDonacion: number, marcadoPorId: number): Promise<void> {
+    await client.query(
+      `UPDATE participa p
+          SET estado = 'Asistio',
+              asistio = TRUE,
+              justificada = FALSE,
+              fecha_asistencia = COALESCE(p.fecha_asistencia, ${AHORA}),
+              marcado_por_usuario_id = COALESCE(p.marcado_por_usuario_id, $2)
+         FROM actividad a
+        WHERE p.id_actividad = a.id_actividad
+          AND a.id_donacion = $1
+          AND a.es_recoleccion = TRUE
+          AND p.estado IN ('Inscrito', 'Confirmado')`,
+      [idDonacion, marcadoPorId]
+    );
+  },
+
+  async inscribirVoluntarioRecojo(client: Db, idDonacion: number, idVoluntario: number): Promise<boolean> {
+    const r = await client.query(
+      `INSERT INTO participa (id_voluntario, id_actividad, estado, observaciones)
+       SELECT $2, a.id_actividad, 'Confirmado', 'Inscripción directa a actividad de recojo'
+         FROM actividad a
+        WHERE a.id_donacion = $1 AND a.es_recoleccion AND a.estado NOT IN ('Cancelada', 'Finalizada')
+       ON CONFLICT (id_voluntario, id_actividad)
+       DO UPDATE SET estado = 'Confirmado',
+                     fecha_inscripcion = CASE
+                       WHEN participa.estado IN ('Cancelado', 'Rechazado')
+                       THEN (CURRENT_TIMESTAMP AT TIME ZONE 'America/La_Paz')
+                       ELSE participa.fecha_inscripcion
+                     END
+       RETURNING id_participacion`,
+      [idDonacion, idVoluntario]
+    );
+    return (r.rowCount ?? 0) > 0;
+  },
+
+  async contarVoluntariosRecojo(
+    client: Db,
+    idDonacion: number
+  ): Promise<{ requeridos: number; inscritos: number } | null> {
+    const r = await client.query(
+      `SELECT a.max_voluntarios AS requeridos,
+              COUNT(p.id_participacion) FILTER (
+                WHERE p.estado IN ('Inscrito', 'Confirmado', 'Asistio')
+              )::int AS inscritos
+         FROM actividad a
+         LEFT JOIN participa p ON p.id_actividad = a.id_actividad
+        WHERE a.id_donacion = $1 AND a.es_recoleccion
+        GROUP BY a.id_actividad`,
+      [idDonacion]
+    );
+    return r.rows[0]
+      ? { requeridos: Number(r.rows[0].requeridos), inscritos: Number(r.rows[0].inscritos) }
+      : null;
   },
 
   async actualizarRecojoEstado(
@@ -677,26 +993,48 @@ export const donacionRepository = {
   async listarRecojosMapa(actor: ActorDonacion): Promise<RecojoDetalle[]> {
     const roles = actor.roles?.length ? actor.roles : [actor.rol];
     const esAdmin = roles.includes('Administrador');
-    const params: unknown[] = [];
+    const params: unknown[] = [actor.id_usuario];
     let filtro = `WHERE d.estado <> 'ANULADA'`;
     if (!esAdmin) {
-      params.push(actor.id_usuario);
-      filtro += ` AND (rec.voluntario_usuario_id = $1 OR rec.voluntario_usuario_id IS NULL OR d.voluntario_usuario_id = $1 OR d.registrado_por_usuario_id = $1)`;
+      filtro += ` AND (
+        rec.voluntario_usuario_id = $1
+        OR rec.voluntario_usuario_id IS NULL
+        OR d.voluntario_usuario_id = $1
+        OR d.registrado_por_usuario_id = $1
+        OR act.mi_estado IN ('Pendiente', 'Inscrito', 'Confirmado', 'Asistio')
+        OR (rec.estado_recojo = 'PENDIENTE' AND COALESCE(act.inscritos, 0) < COALESCE(act.max_voluntarios, 1))
+      )`;
     }
     const r = await pool.query(
       `SELECT rec.id_recojo, rec.id_donacion, d.codigo AS donacion_codigo,
               rec.voluntario_usuario_id,
               (uv.nombre || ' ' || uv.apellido) AS voluntario_nombre,
-              rec.direccion_recojo, rec.latitud, rec.longitud,
+              rec.direccion_recojo, rec.fecha_programada, rec.hora_inicio, rec.hora_fin, rec.latitud, rec.longitud,
               rec.descripcion_carga, rec.tamano_carga, rec.tipo_transporte,
               rec.costo_transporte_bob, rec.financiado_por, rec.estado_recojo,
               ${TS('rec.fecha_recojo')} AS fecha_recojo, rec.observaciones,
               CASE WHEN d.es_anonima THEN 'Donante Anónimo' ELSE (ud.nombre || ' ' || ud.apellido) END AS donante_nombre,
-              d.tipo_donacion
+              ca.nombre AS campana_nombre, d.tipo_donacion,
+              COALESCE(act.max_voluntarios, 1) AS voluntarios_requeridos,
+              COALESCE(act.inscritos, 0) AS voluntarios_inscritos,
+              act.mi_estado AS mi_participacion_estado
          FROM donacion_recojo rec
          JOIN donacion d ON d.id_donacion = rec.id_donacion
          LEFT JOIN usuario uv ON uv.id_usuario = rec.voluntario_usuario_id
          LEFT JOIN usuario ud ON ud.id_usuario = d.donante_usuario_id
+         LEFT JOIN campana ca ON ca.id_campana = d.campana_id
+         LEFT JOIN LATERAL (
+           SELECT a.max_voluntarios,
+                  COUNT(p.id_participacion) FILTER (
+                    WHERE p.estado IN ('Inscrito', 'Confirmado', 'Asistio')
+                  )::int AS inscritos,
+                  MAX(CASE WHEN p.id_voluntario = $1 THEN p.estado END) AS mi_estado
+             FROM actividad a
+             LEFT JOIN participa p ON p.id_actividad = a.id_actividad
+            WHERE a.id_donacion = d.id_donacion AND a.es_recoleccion
+            GROUP BY a.id_actividad
+            LIMIT 1
+         ) act ON TRUE
          ${filtro}
         ORDER BY rec.id_recojo DESC
         LIMIT 200`,
@@ -779,7 +1117,7 @@ export const donacionRepository = {
     const [asig, comp, recojo] = await Promise.all([
       this.asignacionesDeDonacion(id, soloBenef ? actor.id_usuario : undefined),
       this.comprobanteDeDonacion(id),
-      this.obtenerRecojoPorDonacion(id),
+      this.obtenerRecojoPorDonacion(id, undefined, actor.id_usuario),
     ]);
 
     return {

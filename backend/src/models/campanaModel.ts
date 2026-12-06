@@ -71,12 +71,19 @@ export interface ActividadSolicitudResumen {
 export interface ActividadRecojoResumen {
   direccion_recojo: string;
   estado_recojo: string;
+  fecha_programada: string;
+  hora_inicio: string;
+  hora_fin: string;
   descripcion_carga: string;
   tamano_carga: string;
+  tipo_transporte: string;
+  costo_transporte_bob: number;
+  financiado_por: string;
   latitud: number | null;
   longitud: number | null;
   voluntario_usuario_id: number | null;
   voluntario_nombre: string | null;
+  voluntarios_requeridos: number;
 }
 
 export interface ActividadDonacionResumen {

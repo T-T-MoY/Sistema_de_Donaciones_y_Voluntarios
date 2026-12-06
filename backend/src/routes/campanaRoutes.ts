@@ -5,7 +5,7 @@
 import { Router } from 'express';
 import multer from 'multer';
 import { campanaController as c } from '../controllers/campanaController';
-import {verificarToken,esAdmin,esCoordinadorOAdmin,esCoordinador} from '../middlewares/authMiddleware';
+import { verificarToken, esAdmin, esCoordinadorOAdmin } from '../middlewares/authMiddleware';
 import { asyncHandler } from '../middlewares/asyncHandler';
 
 const router = Router();
@@ -53,11 +53,11 @@ router.delete(
 router.get('/:id(\\d+)', asyncHandler(c.obtenerPorId));
 router.get('/', asyncHandler(c.listar));
 
-// Solo coordinador: consultar voluntarios inscritos
-router.get('/actividades/:id(\\d+)/voluntarios',esCoordinador,asyncHandler(c.listarVoluntariosActividad));
+// Coordinador o Administrador: consultar voluntarios inscritos
+router.get('/actividades/:id(\\d+)/voluntarios', esCoordinadorOAdmin, asyncHandler(c.listarVoluntariosActividad));
 
-// Solo coordinador: registrar asistencia
-router.post('/actividades/participaciones/:idParticipacion(\\d+)/asistencia',esCoordinador,asyncHandler(c.registrarAsistencia));
+// Coordinador o Administrador: registrar asistencia
+router.post('/actividades/participaciones/:idParticipacion(\\d+)/asistencia', esCoordinadorOAdmin, asyncHandler(c.registrarAsistencia));
 
 // Bloqueo y desbloqueo de voluntarios (Solo Administrador)
 router.post('/voluntarios/:idUsuario(\\d+)/bloquear', esAdmin, asyncHandler(c.blockarVoluntario));
