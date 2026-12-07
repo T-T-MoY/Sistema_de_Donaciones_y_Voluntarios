@@ -148,12 +148,12 @@ const UsuarioModal = ({ isOpen, onClose, onSave, usuarioId = null }: UsuarioModa
         if (!isOpen) return;
 
         setMostrarContraseña(false);
+        setError('');
+        setErrores({});
+        setTouched({});
+        setFormData({ ...estadoInicial });
 
         if (!usuarioId) {
-            setFormData(estadoInicial);
-            setErrores({});
-            setTouched({});
-            setError('');
             return;
         }
 
@@ -188,7 +188,7 @@ const UsuarioModal = ({ isOpen, onClose, onSave, usuarioId = null }: UsuarioModa
                     ciudad: d.ciudad || '',
                     habilidades: Array.isArray(d.habilidades)
                         ? d.habilidades.join(', ')
-                        : (d.habilidades || ''),
+                        : (typeof d.habilidades === 'string' ? d.habilidades : ''),
                     disponibilidad: d.disponibilidad || 'Mañana',
                     tipo_beneficiario: d.tipo_beneficiario || 'Persona',
                     direccion: d.direccion || '',
@@ -282,6 +282,11 @@ const UsuarioModal = ({ isOpen, onClose, onSave, usuarioId = null }: UsuarioModa
             ...formData.roles.map((rol) => validarFormularioCompleto(formData, rol, modoEdicion))
         );
 
+        if (modoEdicion) {
+            if (!formData.habilidades.trim() && !touched.habilidades) delete erroresEncontrados.habilidades;
+            if (!formData.disponibilidad.trim() && !touched.disponibilidad) delete erroresEncontrados.disponibilidad;
+        }
+
         if (Object.keys(erroresEncontrados).length > 0) {
             setErrores(erroresEncontrados);
             const tocados: Touched = {};
@@ -311,7 +316,7 @@ const UsuarioModal = ({ isOpen, onClose, onSave, usuarioId = null }: UsuarioModa
             }
 
             if (esVoluntario) {
-                payload.habilidades = formData.habilidades;
+                if (formData.habilidades.trim()) payload.habilidades = formData.habilidades;
                 payload.disponibilidad = formData.disponibilidad?.trim() || '';
             }
 
