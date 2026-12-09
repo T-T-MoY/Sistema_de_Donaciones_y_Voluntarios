@@ -3,32 +3,45 @@ import { campanaApi } from '../../api/campana.api';
 import type { ActividadFoto } from '../../types/campana.types';
 
 /**
- * Carga una fotografía de actividad como blob autenticado y la muestra.
- * Las imágenes se sirven con JWT, por lo que no basta un <img src>.
+ * Carga una fotografía de actividad como blob autenticado (o URL pública) y la muestra.
  */
 export const FotoActividadBlob = ({
   idActividad,
   foto,
+  idFoto,
+  publica = false,
   className,
   alt,
   onClick,
 }: {
   idActividad: number;
-  foto: ActividadFoto;
+  foto?: ActividadFoto;
+  idFoto?: number;
+  publica?: boolean;
   className?: string;
   alt?: string;
   onClick?: () => void;
 }) => {
+  const fotoIdObjetivo = foto?.id_foto ?? idFoto;
   const [url, setUrl] = useState<string | null>(null);
   const [error, setError] = useState(false);
 
   useEffect(() => {
+    if (!fotoIdObjetivo) {
+      setError(true);
+      return;
+    }
+    if (publica) {
+      setError(false);
+      setUrl(campanaApi.fotoPublicaUrl(idActividad, fotoIdObjetivo));
+      return;
+    }
     let cancelado = false;
     let objectUrl: string | null = null;
     setUrl(null);
     setError(false);
     campanaApi
-      .fotoActividadBlob(idActividad, foto.id_foto)
+      .fotoActividadBlob(idActividad, fotoIdObjetivo)
       .then((blob) => {
         if (cancelado) return;
         objectUrl = URL.createObjectURL(blob);
@@ -41,7 +54,7 @@ export const FotoActividadBlob = ({
       cancelado = true;
       if (objectUrl) URL.revokeObjectURL(objectUrl);
     };
-  }, [idActividad, foto.id_foto]);
+  }, [idActividad, fotoIdObjetivo, publica]);
 
   if (error) {
     return (
@@ -53,7 +66,72 @@ export const FotoActividadBlob = ({
   if (!url) {
     return <div className={`animate-pulse bg-surface-sunken ${className ?? ''}`} aria-label="Cargando fotografía" />;
   }
-  return <img src={url} alt={alt ?? foto.nombre_original} className={className} onClick={onClick} />;
+  return <img src={url} alt={alt ?? foto?.nombre_original ?? 'Fotografía de actividad'} className={className} onClick={onClick} />;
+};
+
+/**
+ * Muestra la foto de portada de una actividad usando únicamente idActividad + idFoto.
+ * En modo público usa la URL pública directa; en modo autenticado usa blob con JWT.
+ */
+export const FotoActividadPortada = ({
+  idActividad,
+  idFoto,
+  alt,
+  className,
+  publica = false,
+  onClick,
+}: {
+  idActividad: number;
+  idFoto?: number | null;
+  alt: string;
+  className?: string;
+  publica?: boolean;
+  onClick?: () => void;
+}) => {
+  const [url, setUrl] = useState<string | null>(null);
+  const [error, setError] = useState(false);
+
+  useEffect(() => {
+    if (!idFoto) {
+      setUrl(null);
+      return;
+    }
+    if (publica) {
+      setUrl(campanaApi.fotoPublicaUrl(idActividad, idFoto));
+      setError(false);
+      return;
+    }
+    let cancelado = false;
+    let objectUrl: string | null = null;
+    setUrl(null);
+    setError(false);
+    campanaApi
+      .fotoActividadBlob(idActividad, idFoto)
+      .then((blob) => {
+        if (cancelado) return;
+        objectUrl = URL.createObjectURL(blob);
+        setUrl(objectUrl);
+      })
+      .catch(() => {
+        if (!cancelado) setError(true);
+      });
+    return () => {
+      cancelado = true;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [idActividad, idFoto, publica]);
+
+  if (!idFoto || error) {
+    return (
+      <div className={`flex items-center justify-center bg-surface-sunken text-xs text-text-subtle ${className ?? ''}`}>
+        📷 Sin fotografía
+      </div>
+    );
+  }
+  if (!url) {
+    return <div className={`animate-pulse bg-surface-sunken ${className ?? ''}`} aria-label="Cargando imagen" />;
+  }
+  return <img src={url} alt={alt} className={className} onClick={onClick} />;
 };
 
 /**

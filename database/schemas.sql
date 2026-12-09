@@ -2563,7 +2563,7 @@ END $$;
 -- 7. AÑADIR campo justificada a la tabla participa
 --    TRUE = ausencia justificada, FALSE = ausencia injustificada (por defecto FALSE)
 --    Se utiliza para el bloqueo automático después de 3 inasistencias injustificadas
-ALTER TABLE participa ADD COLUMN IF NOT EXISTS justificada BOOLEAN NOT NULL DEFAULT FALSE;
+ALTER TABLE participa ADD COLUMN IF NOT EXISTS justificada BOOLEAN DEFAULT FALSE;
 
 -- 8. TABLA DE NOTIFICACIONES PERSISTENTES
 --    Almacena notificaciones para bloqueo, desbloqueo, aprobación de inscripciones, etc.

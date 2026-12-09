@@ -15,9 +15,13 @@ import type {
   ParticipacionItem,
   RegistroAsistenciaDTO,
   TipoActividad,
+  ReporteCampana,
+  ReporteActividad,
+  VoluntarioResumen,
 } from '../models/campanaModel';
 import { TIPOS_ACTIVIDAD } from '../models/campanaModel';
 import { AppError } from '../utils/AppError';
+import { notificacionService } from './notificacionService';
 
 const COORDENADAS_FUERA_DE_RANGO =
   'Las coordenadas no son válidas: la latitud debe estar entre -90 y 90 y la longitud entre -180 y 180.';
@@ -172,16 +176,54 @@ export const campanaService = {
     if (data.fecha_fin && data.fecha_fin < data.fecha_inicio) {
       throw new AppError('La fecha de fin no puede ser anterior a la fecha de inicio', 400);
     }
-    return campanaRepository.crear(data, idAdmin);
+    const campana = await campanaRepository.crear(data, idAdmin);
+    if (['Planificada', 'Activa'].includes(campana.estado)) {
+      void notificacionService.notificarRoles(
+        {
+          voluntariosTodos: true,
+          donantes: true,
+          beneficiariosVerificados: true,
+          excluirUsuarioId: idAdmin,
+        },
+        {
+          tipo: 'NUEVA_CAMPANA',
+          titulo: `Nueva campaña: ${campana.nombre}`,
+          mensaje: `Se publicó la campaña "${campana.nombre}" (inicio: ${campana.fecha_inicio}). ¡Conoce cómo apoyar o participar!`,
+          entidad: 'campana',
+          idEntidad: campana.id_campana,
+        }
+      );
+    }
+    return campana;
   },
 
   async actualizarCampana(id: number, data: CampanaActualizarDTO): Promise<Campana> {
-    await this.obtenerCampanaPorId(id);
+    const previa = await this.obtenerCampanaPorId(id);
     if (data.fecha_inicio && data.fecha_fin && data.fecha_fin < data.fecha_inicio) {
       throw new AppError('La fecha de fin no puede ser anterior a la fecha de inicio', 400);
     }
     const actualizada = await campanaRepository.actualizar(id, data);
     if (!actualizada) throw new AppError('Error al actualizar la campaña', 500);
+    if (
+      ['Planificada', 'Activa'].includes(actualizada.estado) &&
+      !['Planificada', 'Activa'].includes(previa.estado)
+    ) {
+      void notificacionService.notificarRoles(
+        {
+          voluntariosTodos: true,
+          donantes: true,
+          beneficiariosVerificados: true,
+          excluirUsuarioId: actualizada.id_administrador,
+        },
+        {
+          tipo: 'NUEVA_CAMPANA',
+          titulo: `Campaña activa: ${actualizada.nombre}`,
+          mensaje: `La campaña "${actualizada.nombre}" se encuentra ${actualizada.estado.toLowerCase()} (inicio: ${actualizada.fecha_inicio}).`,
+          entidad: 'campana',
+          idEntidad: actualizada.id_campana,
+        }
+      );
+    }
     return actualizada;
   },
 
@@ -260,7 +302,7 @@ export const campanaService = {
       es_recoleccion: esRecoleccion,
     });
 
-    return campanaRepository.crearActividad(
+    const actividad = await campanaRepository.crearActividad(
       {
         ...data,
         tipo_actividad: tipo,
@@ -273,6 +315,19 @@ export const campanaService = {
       },
       creadorId
     );
+    if (['Planificada', 'En_Curso'].includes(actividad.estado)) {
+      void notificacionService.notificarRoles(
+        { voluntariosTodos: true, excluirUsuarioId: creadorId },
+        {
+          tipo: 'NUEVA_ACTIVIDAD',
+          titulo: `Nueva actividad: ${actividad.nombre}`,
+          mensaje: `Hay una nueva actividad "${actividad.nombre}" el ${actividad.fecha} en ${actividad.lugar}. ¡Inscríbete!`,
+          entidad: 'actividad',
+          idEntidad: actividad.id_actividad,
+        }
+      );
+    }
+    return actividad;
   },
 
   async actualizarActividad(id: number, data: ActividadActualizarDTO): Promise<Actividad> {
@@ -352,6 +407,26 @@ export const campanaService = {
   },
 
   // Fotografías de actividades
+  async listarFotosActividadPublicas(idActividad: number): Promise<ActividadFoto[]> {
+    const act = await this.obtenerActividadPorId(idActividad);
+    if (act.estado === 'Cancelada') {
+      throw new AppError('Actividad no disponible', 404);
+    }
+    const fotos = await campanaRepository.listarFotosActividad(idActividad);
+    return fotos.map((f) => ({
+      ...f,
+      url: `/api/campanas/publicas/actividades/${idActividad}/fotos/${f.id_foto}`,
+    })) as ActividadFoto[];
+  },
+
+  async obtenerFotoActividadPublica(idActividad: number, idFoto: number) {
+    const act = await this.obtenerActividadPorId(idActividad);
+    if (act.estado === 'Cancelada') {
+      throw new AppError('Actividad no disponible', 404);
+    }
+    return this.obtenerFotoActividad(idActividad, idFoto);
+  },
+
   async listarFotosActividad(idActividad: number): Promise<ActividadFoto[]> {
     await this.obtenerActividadPorId(idActividad);
     const fotos = await campanaRepository.listarFotosActividad(idActividad);
@@ -429,7 +504,7 @@ export const campanaService = {
 
   // Participaciones
   async inscribirVoluntario(idActividad: number, idUsuario: number, observaciones?: string): Promise<ParticipacionItem> {
-    const act = await this.obtenerActividadPorId(idActividad);
+    const act = await this.obtenerActividadPorId(idActividad, idUsuario);
     if (act.estado === 'Finalizada' || act.estado === 'Cancelada') {
       throw new AppError(`No es posible inscribirse a una actividad ${act.estado.toLowerCase()}`, 400);
     }
@@ -441,6 +516,9 @@ export const campanaService = {
         `No es posible inscribirse: la campaña "${campanaInactiva.nombre}" se encuentra ${campanaInactiva.estado.toLowerCase()}`,
         400
       );
+    }
+    if (act.mi_participacion && ['Inscrito', 'Confirmado', 'Pendiente', 'Asistio'].includes(act.mi_participacion.estado)) {
+      throw new AppError('Ya estás inscrito en esta actividad', 400);
     }
     if (act.cupos_disponibles !== undefined && act.cupos_disponibles <= 0) {
       throw new AppError('No hay cupos disponibles en esta actividad', 400);
@@ -454,12 +532,32 @@ export const campanaService = {
     }
     // Toda postulación (incluyendo recolecciones) entra como 'Pendiente' para que
     // administración o coordinación la acepte o rechace.
-    return campanaRepository.inscribirVoluntario(
+    const participacion = await campanaRepository.inscribirVoluntario(
       idActividad,
       idUsuario,
       observaciones,
       'Pendiente'
     );
+    const volNombre = participacion.voluntario_nombre || (await notificacionService.nombreUsuario(idUsuario));
+    void notificacionService.notificarRoles(
+      { admins: true, coordinadores: true, excluirUsuarioId: idUsuario },
+      {
+        tipo: 'NUEVA_INSCRIPCION_ACTIVIDAD',
+        titulo: `Nueva solicitud de inscripción en "${act.nombre}"`,
+        mensaje: `${volNombre} solicitó unirse a la actividad "${act.nombre}" (${act.fecha}).`,
+        entidad: 'participa',
+        idEntidad: participacion.id_participacion,
+      }
+    );
+    void notificacionService.notificarUsuarios({
+      destinatarios: [idUsuario],
+      tipo: 'INSCRIPCION_ACTIVIDAD_REGISTRADA',
+      titulo: `Solicitud enviada: ${act.nombre}`,
+      mensaje: `Tu solicitud para la actividad "${act.nombre}" (${act.fecha} en ${act.lugar}) quedó pendiente de aprobación.`,
+      entidad: 'actividad',
+      idEntidad: idActividad,
+    });
+    return participacion;
   },
 
   async listarSolicitudesActividades(): Promise<ParticipacionItem[]> {
@@ -503,12 +601,39 @@ export const campanaService = {
       }
     }
 
+    void notificacionService.notificarUsuarios({
+      destinatarios: [resultado.participacion.id_voluntario],
+      tipo: estado === 'Confirmado' ? 'SOLICITUD_ACTIVIDAD_ACEPTADA' : 'SOLICITUD_ACTIVIDAD_RECHAZADA',
+      titulo:
+        estado === 'Confirmado'
+          ? 'Tu inscripción a la actividad fue confirmada'
+          : 'Tu solicitud a la actividad fue rechazada',
+      mensaje:
+        estado === 'Confirmado'
+          ? `Tu participación en "${resultado.participacion.actividad_nombre || 'la actividad'}" (${resultado.participacion.actividad_fecha || ''}) fue confirmada.`
+          : `Tu solicitud para "${resultado.participacion.actividad_nombre || 'la actividad'}" fue rechazada.`,
+      entidad: 'participa',
+      idEntidad: resultado.participacion.id_participacion,
+    });
+
     return resultado.participacion;
   },
 
   async desinscribirVoluntario(idActividad: number, idUsuario: number): Promise<void> {
+    const act = await this.obtenerActividadPorId(idActividad).catch(() => null);
     const ok = await campanaRepository.desinscribirVoluntario(idActividad, idUsuario);
     if (!ok) throw new AppError('No se encontró una inscripción activa para cancelar o ya se registró asistencia', 400);
+    const volNombre = await notificacionService.nombreUsuario(idUsuario);
+    void notificacionService.notificarRoles(
+      { admins: true, coordinadores: true, excluirUsuarioId: idUsuario },
+      {
+        tipo: 'CANCELACION_ACTIVIDAD',
+        titulo: `Cancelación en "${act?.nombre || `Actividad #${idActividad}`}"`,
+        mensaje: `${volNombre} canceló su participación en la actividad "${act?.nombre || `#${idActividad}`}".`,
+        entidad: 'actividad',
+        idEntidad: idActividad,
+      }
+    );
   },
 
   async listarVoluntariosActividad(idActividad: number): Promise<ParticipacionItem[]> {
@@ -533,7 +658,7 @@ export const campanaService = {
       throw new AppError('El estado indicado no coincide con el valor de asistencia', 400);
     }
     // Validación de calificación: solo cuando asistió, y debe ser 1-5
-    if (data.asistio && data.calificacion !== undefined) {
+    if (data.asistio && data.calificacion !== undefined && data.calificacion !== null) {
       if (data.calificacion < 1 || data.calificacion > 5) {
         throw new AppError('La calificación debe estar entre 1 y 5', 400);
       }
@@ -546,6 +671,41 @@ export const campanaService = {
     );
     if (!participacion) {
       throw new AppError('Solo se puede registrar asistencia a una participación aprobada', 409);
+    }
+
+    // Notificar al voluntario sobre su registro de asistencia / calificación
+    const actNombre = participacion.actividad_nombre || `Actividad #${participacion.id_actividad}`;
+    if (data.asistio) {
+      const califTexto = participacion.calificacion ? ` · Calificación: ${'★'.repeat(participacion.calificacion)} (${participacion.calificacion}/5)` : '';
+      const obsTexto = participacion.observaciones ? ` · Detalle: ${participacion.observaciones}` : '';
+      void notificacionService.notificarUsuarios({
+        destinatarios: [participacion.id_voluntario],
+        tipo: 'ASISTENCIA_ACREDITADA',
+        titulo: `Asistencia acreditada en "${actNombre}"`,
+        mensaje: `Se acreditaron ${participacion.horas_acreditadas} hrs en "${actNombre}"${califTexto}${obsTexto}.`,
+        entidad: 'participa',
+        idEntidad: participacion.id_participacion,
+        deduplicarSegundos: 0,
+      });
+    } else {
+      void notificacionService.notificarUsuarios({
+        destinatarios: [participacion.id_voluntario],
+        tipo: 'INASISTENCIA_REGISTRADA',
+        titulo: `Inasistencia registrada en "${actNombre}"`,
+        mensaje: `Se registró ${data.justificada ? 'ausencia justificada' : 'inasistencia injustificada'} en "${actNombre}".${participacion.observaciones ? ` Motivo: ${participacion.observaciones}` : ''}`,
+        entidad: 'participa',
+        idEntidad: participacion.id_participacion,
+        deduplicarSegundos: 0,
+      });
+    }
+
+    // Si fue inasistencia injustificada, verificar si amerita bloqueo automático por 3 faltas
+    if (!data.asistio && !data.justificada && participacion.id_voluntario) {
+      try {
+        await this.verificarBloqueoAutomatico(participacion.id_voluntario, marcadoPorId);
+      } catch (err) {
+        console.warn('⚠️ No se pudo verificar bloqueo automático:', err);
+      }
     }
     return participacion;
   },
@@ -568,14 +728,34 @@ export const campanaService = {
 
   async bloquearVoluntario(idUsuario: number, motivo: string, tipo: 'MANUAL' | 'AUTOMATICO', administradorId: number): Promise<void> {
     await campanaRepository.bloquearVoluntario(idUsuario, motivo, tipo, administradorId);
+    void notificacionService.notificarUsuarios({
+      destinatarios: [idUsuario],
+      tipo: tipo === 'AUTOMATICO' ? 'BLOQUEO_AUTOMATICO' : 'BLOQUEO_MANUAL',
+      titulo: 'Tu cuenta de voluntario fue bloqueada',
+      mensaje: `No podrás inscribirte a nuevas actividades temporalmente. Motivo: ${motivo}`,
+      entidad: 'voluntario',
+      idEntidad: idUsuario,
+    });
   },
 
   async desbloquearVoluntario(idUsuario: number, motivo: string, administradorId: number): Promise<void> {
     await campanaRepository.desbloquearVoluntario(idUsuario, motivo, administradorId);
+    void notificacionService.notificarUsuarios({
+      destinatarios: [idUsuario],
+      tipo: 'DESBLOQUEO_VOLUNTARIO',
+      titulo: 'Tu cuenta de voluntario fue desbloqueada',
+      mensaje: `Ya puedes volver a inscribirte a actividades. Nota: ${motivo}`,
+      entidad: 'voluntario',
+      idEntidad: idUsuario,
+    });
   },
 
   async listarVoluntariosBloqueados(): Promise<ParticipacionItem[]> {
     return campanaRepository.listarVoluntariosBloqueados();
+  },
+
+  async listarResumenVoluntarios(): Promise<VoluntarioResumen[]> {
+    return campanaRepository.listarResumenVoluntarios();
   },
 
   /**
@@ -609,18 +789,26 @@ export const campanaService = {
         // Ignorar errores de historial si la tabla no tiene la estructura esperada
       }
 
-      // Crear notificación persistente de bloqueo automático
-      try {
-        await campanaRepository.crearNotificacion(
-          idUsuario,
-          'bloqueo_automatico',
-          'Voluntario bloqueado automáticamente',
-          motivo,
-          administradorId ?? null
-        );
-      } catch {
-        // Ignorar si la tabla de notificaciones no existe
-      }
+      // Notificar al voluntario y a los administradores del bloqueo automático
+      const volNombre = await notificacionService.nombreUsuario(idUsuario);
+      void notificacionService.notificarUsuarios({
+        destinatarios: [idUsuario],
+        tipo: 'BLOQUEO_AUTOMATICO',
+        titulo: 'Bloqueo automático por inasistencias',
+        mensaje: motivo,
+        entidad: 'voluntario',
+        idEntidad: idUsuario,
+      });
+      void notificacionService.notificarRoles(
+        { admins: true },
+        {
+          tipo: 'VOLUNTARIO_BLOQUEADO_AUTO',
+          titulo: `Voluntario bloqueado automáticamente`,
+          mensaje: `${volNombre} acumuló ${totalInasistencias} inasistencias injustificadas y fue bloqueado automáticamente.`,
+          entidad: 'voluntario',
+          idEntidad: idUsuario,
+        }
+      );
 
       return { bloqueado: true, wasBlocked: true, reason: motivo };
     }
@@ -642,5 +830,17 @@ export const campanaService = {
 
   async listarNotificaciones(usuarioId: number, soloNoLeidas: boolean = false): Promise<any[]> {
     return campanaRepository.listarNotificaciones(usuarioId, soloNoLeidas);
+  },
+
+  async obtenerReporteCampana(idCampana: number): Promise<ReporteCampana> {
+    const reporte = await campanaRepository.obtenerReporteCampana(idCampana);
+    if (!reporte) throw new AppError('Campaña no encontrada', 404);
+    return reporte;
+  },
+
+  async obtenerReporteActividad(idActividad: number): Promise<ReporteActividad> {
+    const reporte = await campanaRepository.obtenerReporteActividad(idActividad);
+    if (!reporte) throw new AppError('Actividad no encontrada', 404);
+    return reporte;
   },
 };

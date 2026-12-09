@@ -101,18 +101,28 @@ export default function AsistenciaPage() {
       setError('');
       setMensaje('');
 
+      const califValida =
+        participacion.calificacion !== null &&
+        participacion.calificacion !== undefined &&
+        Number(participacion.calificacion) >= 1 &&
+        Number(participacion.calificacion) <= 5
+          ? Number(participacion.calificacion)
+          : undefined;
+
       const datosCalificacion = asistio
         ? {
             asistio,
             horas_acreditadas: Number(participacion.horas_acreditadas) || 0,
             observaciones: participacion.observaciones ?? '',
-            calificacion: Number(participacion.calificacion),
+            calificacion: califValida,
+            justificada: false,
           }
         : {
             asistio,
             horas_acreditadas: 0,
             observaciones: participacion.observaciones ?? '',
             calificacion: undefined,
+            justificada: Boolean(participacion.justificada),
           };
 
       await campanaApi.registrarAsistencia(
@@ -124,7 +134,14 @@ export default function AsistenciaPage() {
       setParticipaciones((actuales) =>
         actuales.map((item) =>
           item.id_participacion === participacion.id_participacion
-            ? { ...item, asistio, estado: asistio ? 'Asistio' : 'No_Asistio', horas_acreditadas: asistio ? Number(item.horas_acreditadas) || 0 : 0, calificacion: participacion.calificacion }
+            ? {
+                ...item,
+                asistio,
+                estado: asistio ? 'Asistio' : 'No_Asistio',
+                horas_acreditadas: asistio ? Number(item.horas_acreditadas) || 0 : 0,
+                calificacion: asistio ? (califValida ?? null) : null,
+                justificada: asistio ? false : Boolean(participacion.justificada),
+              }
             : item
         )
       );
@@ -148,11 +165,11 @@ export default function AsistenciaPage() {
     }
   };
 
-  // Editar observaciones y horas antes de registrar
+  // Editar observaciones, horas, calificación o justificación antes de registrar
   const actualizarParticipacion = (
     id: number,
-    campo: 'observaciones' | 'horas_acreditadas' | 'calificacion',
-    valor: string
+    campo: 'observaciones' | 'horas_acreditadas' | 'calificacion' | 'justificada',
+    valor: string | boolean
   ) => {
     setParticipaciones((actuales) =>
       actuales.map((item) =>
@@ -164,7 +181,9 @@ export default function AsistenciaPage() {
                   ? Number(valor)
                   : campo === 'calificacion'
                     ? Math.max(1, Math.min(5, Number(valor)))
-                    : valor,
+                    : campo === 'justificada'
+                      ? Boolean(valor)
+                      : String(valor),
             }
           : item
       )
@@ -221,16 +240,30 @@ export default function AsistenciaPage() {
     return null;
   };
 
-  const renderCalificacionEstrellas = (calificacion: number | null) => {
-    if (calificacion === null || calificacion === undefined) {
-      return <span className="text-text-subtle">--</span>;
-    }
-    const estrellasLlenas = Array(calificacion).fill('★').join('');
-    const estrellasVacias = Array(5 - calificacion).fill('☆').join('');
+  const renderCalificacionEstrellas = (participacion: ParticipacionItem, disabled: boolean) => {
+    const actual = participacion.calificacion ?? 0;
     return (
-      <span className="text-yellow-500 text-sm">
-        {estrellasLlenas}{estrellasVacias}
-      </span>
+      <div className="flex items-center gap-0.5">
+        {[1, 2, 3, 4, 5].map((star) => (
+          <button
+            key={star}
+            type="button"
+            disabled={disabled}
+            onClick={() =>
+              actualizarParticipacion(participacion.id_participacion, 'calificacion', String(star))
+            }
+            className={`text-base leading-none transition-transform hover:scale-110 disabled:cursor-not-allowed ${
+              star <= actual ? 'text-amber-500' : 'text-text-subtle/40'
+            }`}
+            title={`Calificar con ${star} estrella(s)`}
+          >
+            ★
+          </button>
+        ))}
+        <span className="ml-1 text-xs font-semibold text-text-muted tabular-nums">
+          {actual > 0 ? `${actual}/5` : '—'}
+        </span>
+      </div>
     );
   };
 
@@ -381,7 +414,7 @@ export default function AsistenciaPage() {
                             </td>
 
                             <td className="p-3">
-                              {renderCalificacionEstrellas(p.calificacion)}
+                              {renderCalificacionEstrellas(p, guardando)}
                             </td>
 
                             <td className="p-3">
@@ -406,20 +439,38 @@ export default function AsistenciaPage() {
                             </td>
 
                             <td className="p-3">
-                              <textarea
-                                value={p.observaciones ?? ''}
-                                disabled={guardando}
-                                onChange={(e) =>
-                                  actualizarParticipacion(
-                                    p.id_participacion,
-                                    'observaciones',
-                                    e.target.value
-                                  )
-                                }
-                                rows={2}
-                                className="min-w-40 rounded-lg border border-border bg-surface px-2 py-1 text-text outline-none transition-all duration-200 focus:border-primary focus:ring-2 focus:ring-primary/20 disabled:opacity-50"
-                                placeholder="Observaciones..."
-                              />
+                              <div className="space-y-1.5">
+                                <textarea
+                                  value={p.observaciones ?? ''}
+                                  disabled={guardando}
+                                  onChange={(e) =>
+                                    actualizarParticipacion(
+                                      p.id_participacion,
+                                      'observaciones',
+                                      e.target.value
+                                    )
+                                  }
+                                  rows={2}
+                                  className="min-w-40 rounded-lg border border-border bg-surface px-2 py-1 text-text outline-none transition-all duration-200 focus:border-primary focus:ring-2 focus:ring-primary/20 disabled:opacity-50"
+                                  placeholder="Detalle desempeño / motivo..."
+                                />
+                                <label className="flex items-center gap-1.5 text-[11px] text-text-muted cursor-pointer">
+                                  <input
+                                    type="checkbox"
+                                    checked={Boolean(p.justificada)}
+                                    disabled={guardando}
+                                    onChange={(e) =>
+                                      actualizarParticipacion(
+                                        p.id_participacion,
+                                        'justificada',
+                                        e.target.checked
+                                      )
+                                    }
+                                    className="accent-warning"
+                                  />
+                                  <span>Ausencia justificada</span>
+                                </label>
+                              </div>
                             </td>
 
                             <td className="p-3">
