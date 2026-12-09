@@ -176,6 +176,93 @@ export const testDatabaseConnection = async (): Promise<boolean> => {
           // Si el archivo seed no existe en disco en este entorno, omitir sin romper arranque
         }
       }
+
+      // Backfill idempotente: vincular actividades de donación con su campaña (si la donación tiene campana_id)
+      await client.query(`
+        UPDATE actividad a
+        SET tipo_actividad = 'CAMPANA'
+        FROM donacion d
+        WHERE a.id_donacion = d.id_donacion
+          AND d.campana_id IS NOT NULL
+          AND a.solicitud_ayuda_id IS NULL
+          AND a.tipo_actividad = 'INVENTARIO'
+          AND a.estado <> 'Cancelada'
+      `);
+      await client.query(`
+        INSERT INTO actividad_campana (id_actividad, id_campana)
+        SELECT a.id_actividad, d.campana_id
+        FROM actividad a
+        JOIN donacion d ON d.id_donacion = a.id_donacion
+        WHERE d.campana_id IS NOT NULL
+          AND a.solicitud_ayuda_id IS NULL
+          AND a.estado <> 'Cancelada'
+        ON CONFLICT DO NOTHING
+      `);
+
+      // Backfill idempotente: actividades vinculadas a donaciones sin foto reciben las fotos de la donación o una portada local inicial
+      const { rows: actsDonSinFoto } = await client.query(`
+        SELECT a.id_actividad, a.id_donacion, a.creado_por_usuario_id
+        FROM actividad a
+        WHERE a.id_donacion IS NOT NULL
+          AND a.estado <> 'Cancelada'
+          AND NOT EXISTS (SELECT 1 FROM actividad_foto f WHERE f.id_actividad = a.id_actividad)
+      `);
+      if (actsDonSinFoto.length > 0) {
+        await fs.mkdir(storageDir, { recursive: true });
+        const donDir = path.resolve(process.cwd(), 'storage', 'donaciones');
+        const crypto = await import('crypto');
+
+        for (const row of actsDonSinFoto) {
+          const idAct = Number(row.id_actividad);
+          const idDon = Number(row.id_donacion);
+          const creadorId = Number(row.creado_por_usuario_id) || 1;
+          let copiada = false;
+
+          const { rows: fotosDon } = await client.query(
+            `SELECT nombre_original, clave_almacenamiento, mime_type, tamanio_bytes, subido_por_usuario_id
+             FROM donacion_fotos
+             WHERE id_donacion = $1
+             ORDER BY fecha_subida ASC, id_foto ASC`,
+            [idDon]
+          );
+          for (const fd of fotosDon) {
+            try {
+              const ext = fd.mime_type === 'image/jpeg' ? '.jpg' : fd.mime_type === 'image/webp' ? '.webp' : '.png';
+              const nuevaClave = `${crypto.randomUUID()}${ext}`;
+              await fs.copyFile(path.join(donDir, fd.clave_almacenamiento), path.join(storageDir, nuevaClave));
+              await client.query(
+                `INSERT INTO actividad_foto (id_actividad, nombre_original, clave_almacenamiento, mime_type, tamanio_bytes, subido_por_usuario_id)
+                 VALUES ($1, $2, $3, $4, $5, $6)`,
+                [idAct, fd.nombre_original, nuevaClave, fd.mime_type, Number(fd.tamanio_bytes), Number(fd.subido_por_usuario_id) || creadorId]
+              );
+              copiada = true;
+            } catch {
+              // Si falta el archivo físico en donaciones, continuar con fallback
+            }
+          }
+
+          if (!copiada) {
+            for (const nombreSeed of ['seed-actividad-4.png', 'seed-actividad-1.png', 'seed-actividad-2.png']) {
+              try {
+                const rutaSeed = path.join(storageDir, nombreSeed);
+                const st = await fs.stat(rutaSeed);
+                if (st.isFile() && st.size > 0) {
+                  const nuevaClave = `${crypto.randomUUID()}.png`;
+                  await fs.copyFile(rutaSeed, path.join(storageDir, nuevaClave));
+                  await client.query(
+                    `INSERT INTO actividad_foto (id_actividad, nombre_original, clave_almacenamiento, mime_type, tamanio_bytes, subido_por_usuario_id)
+                     VALUES ($1, $2, $3, 'image/png', $4, $5)`,
+                    [idAct, 'recojo-domicilio-predeterminada.png', nuevaClave, st.size, creadorId]
+                  );
+                  break;
+                }
+              } catch {
+                // Probar siguiente candidata
+              }
+            }
+          }
+        }
+      }
     } catch (migError) {
       console.warn('⚠️ [PostgreSQL] Nota: no se pudieron verificar migraciones automáticas:', (migError as Error).message);
     }

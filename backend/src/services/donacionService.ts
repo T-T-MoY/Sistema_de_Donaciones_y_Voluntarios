@@ -195,6 +195,48 @@ export const donacionService = {
       });
       guardadas.push({ ...row, url: `/api/donaciones/${donacion.id_donacion}/fotos/${row.id_foto}` });
     }
+
+    // Sincronizar las fotos reales de la donación con sus actividades de recolección vinculadas
+    try {
+      const { rows: actsVinculadas } = await pool.query(
+        `SELECT id_actividad FROM actividad WHERE id_donacion = $1 AND estado <> 'Cancelada'`,
+        [donacion.id_donacion]
+      );
+      if (actsVinculadas.length > 0) {
+        const baseAct = path.resolve(process.cwd(), 'storage', 'actividades');
+        await fs.mkdir(baseAct, { recursive: true });
+
+        for (const actRow of actsVinculadas) {
+          const idAct = Number(actRow.id_actividad);
+          const { rows: placeholders } = await pool.query(
+            `SELECT id_foto, clave_almacenamiento FROM actividad_foto
+             WHERE id_actividad = $1 AND nombre_original = 'recojo-domicilio-predeterminada.png'`,
+            [idAct]
+          );
+          for (const ph of placeholders) {
+            await campanaRepository.eliminarFotoActividad(idAct, Number(ph.id_foto));
+            await fs.unlink(path.join(baseAct, ph.clave_almacenamiento)).catch(() => undefined);
+          }
+
+          for (const file of files) {
+            const ext = file.mimetype === 'image/jpeg' ? '.jpg' : file.mimetype === 'image/png' ? '.png' : '.webp';
+            const claveAct = `${crypto.randomUUID()}${ext}`;
+            await fs.writeFile(path.join(baseAct, claveAct), file.buffer, { flag: 'wx' });
+            await campanaRepository.insertarFotoActividad({
+              id_actividad: idAct,
+              nombre_original: file.originalname.slice(0, 255),
+              clave_almacenamiento: claveAct,
+              mime_type: file.mimetype,
+              tamanio_bytes: file.size,
+              usuario_id: actor.id_usuario,
+            });
+          }
+        }
+      }
+    } catch (syncErr) {
+      console.warn('⚠️ No se pudieron sincronizar fotos de donación con su actividad:', syncErr);
+    }
+
     return guardadas;
   },
 
@@ -521,13 +563,27 @@ export const donacionService = {
         // Integración Sprint 3: toda donación con recojo genera su actividad de
         // recolección, visible y gestionable desde el módulo de actividades.
         // Se crea en la misma transacción para no dejar donaciones sin tarea.
+        const solicitudAyudaIdRaw =
+          !datos.campana_id && p.body.solicitud_ayuda_id
+            ? validarIdPositivo(p.body.solicitud_ayuda_id, 'solicitud de ayuda')
+            : null;
+        if (solicitudAyudaIdRaw && !(await campanaRepository.obtenerSolicitudResumen(solicitudAyudaIdRaw))) {
+          throw new AppError('La solicitud de ayuda indicada no existe.', 404);
+        }
+
         const estadoActividadRecojo =
           recojoFinal.estado_recojo === 'ENTREGADA_ALMACEN'
             ? 'Finalizada'
             : recojoFinal.estado_recojo === 'EN_CAMINO' || recojoFinal.estado_recojo === 'RECOGIDA'
               ? 'En_Curso'
               : 'Planificada';
-        await campanaRepository.crearActividadEnTransaccion(
+        const tipoActividadRecojo = datos.campana_id
+          ? 'CAMPANA'
+          : solicitudAyudaIdRaw
+            ? 'SOLICITUD_AYUDA'
+            : 'INVENTARIO';
+
+        const idActividadCreada = await campanaRepository.crearActividadEnTransaccion(
           c,
           {
             nombre: `Recolección de donación ${codigo}`,
@@ -537,7 +593,9 @@ export const donacionService = {
             hora_fin: recojoFinal.hora_fin,
             lugar: recojoFinal.direccion_recojo,
             max_voluntarios: recojoFinal.voluntarios_requeridos,
-            tipo_actividad: 'INVENTARIO',
+            tipo_actividad: tipoActividadRecojo,
+            id_campana: datos.campana_id ?? null,
+            solicitud_ayuda_id: solicitudAyudaIdRaw,
             id_donacion,
             latitud: recojoFinal.latitud,
             longitud: recojoFinal.longitud,
@@ -546,6 +604,41 @@ export const donacionService = {
           },
           p.actor.id_usuario
         );
+
+        // Asignar fotografía inicial predeterminada si existe semilla local para que no nazca sin foto
+        try {
+          const fs = await import('fs/promises');
+          const path = await import('path');
+          const dirActs = path.resolve(process.cwd(), 'storage', 'actividades');
+          const candidatas = ['seed-actividad-4.png', 'seed-actividad-1.png', 'seed-actividad-2.png'];
+          let origenFoto: string | null = null;
+          let tamanioFoto = 0;
+          for (const nombreSeed of candidatas) {
+            const rutaSeed = path.join(dirActs, nombreSeed);
+            try {
+              const st = await fs.stat(rutaSeed);
+              if (st.isFile() && st.size > 0) {
+                origenFoto = rutaSeed;
+                tamanioFoto = st.size;
+                break;
+              }
+            } catch {
+              // Probar siguiente candidata
+            }
+          }
+          if (origenFoto) {
+            const claveDestino = `${crypto.randomUUID()}.png`;
+            await fs.copyFile(origenFoto, path.join(dirActs, claveDestino));
+            await c.query(
+              `INSERT INTO actividad_foto
+                 (id_actividad, nombre_original, clave_almacenamiento, mime_type, tamanio_bytes, subido_por_usuario_id)
+               VALUES ($1, $2, $3, 'image/png', $4, $5)`,
+              [idActividadCreada, 'recojo-domicilio-predeterminada.png', claveDestino, tamanioFoto, p.actor.id_usuario]
+            );
+          }
+        } catch (fotoInitErr) {
+          console.warn('⚠️ No se pudo asignar foto inicial a la actividad de recolección:', fotoInitErr);
+        }
 
         if (esSoloVoluntario && recojoFinal.financiado_por === 'ASOCIACION' && recojoFinal.costo_transporte_bob > 0) {
           const disponibleBob = await repo.saldoEconomicoDisponibleBOB(c);
@@ -941,6 +1034,34 @@ export const donacionService = {
         estado: estadoSegunAsignacion(datos.cantidad, asignada),
       });
       await repo.actualizarDetalle(c, idDonacion, datos);
+
+      // Si cambió la campaña de la donación, sincronizar su actividad de recolección vinculada
+      if (datos.campana_id !== actual.campana_id) {
+        const { rows: actsDon } = await c.query(
+          `SELECT id_actividad, solicitud_ayuda_id FROM actividad
+           WHERE id_donacion = $1 AND es_recoleccion = TRUE AND estado <> 'Cancelada'`,
+          [idDonacion]
+        );
+        for (const aRow of actsDon) {
+          const idAct = Number(aRow.id_actividad);
+          await c.query(`DELETE FROM actividad_campana WHERE id_actividad = $1`, [idAct]);
+          if (datos.campana_id) {
+            await c.query(
+              `INSERT INTO actividad_campana (id_actividad, id_campana) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
+              [idAct, datos.campana_id]
+            );
+            await c.query(
+              `UPDATE actividad SET tipo_actividad = 'CAMPANA', solicitud_ayuda_id = NULL WHERE id_actividad = $1`,
+              [idAct]
+            );
+          } else if (!aRow.solicitud_ayuda_id) {
+            await c.query(
+              `UPDATE actividad SET tipo_actividad = 'INVENTARIO' WHERE id_actividad = $1`,
+              [idAct]
+            );
+          }
+        }
+      }
 
       await repo.registrarAuditoria(c, {
         donacion_id: idDonacion,

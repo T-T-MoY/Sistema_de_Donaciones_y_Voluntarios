@@ -1512,7 +1512,7 @@ export default function CampanasPage() {
                             </>
                           )}
 
-                          {act.total_fotos !== undefined && act.total_fotos > 0 && (
+                          {((act.total_fotos !== undefined && act.total_fotos > 0) || esCoordinador) && (
                             <button
                               onClick={async () => {
                                 try {
@@ -1524,7 +1524,7 @@ export default function CampanasPage() {
                               }}
                               className="press w-full py-2 px-3 rounded-xl text-xs font-semibold border border-border bg-surface-elevated hover:bg-surface-inset/70 text-text inline-flex items-center justify-center gap-1.5"
                             >
-                              📷 Ver fotografías ({act.total_fotos})
+                              📷 {act.total_fotos && act.total_fotos > 0 ? `Ver fotografías (${act.total_fotos})` : 'Agregar / ver fotografías'}
                             </button>
                           )}
 

@@ -72,9 +72,9 @@ const inferirTipo = (p: {
   id_donacion: number | null;
   es_recoleccion: boolean;
 }): TipoActividad => {
-  if (p.es_recoleccion) return 'INVENTARIO';
   if (p.id_campana) return 'CAMPANA';
   if (p.solicitud_ayuda_id) return 'SOLICITUD_AYUDA';
+  if (p.es_recoleccion || p.id_donacion) return 'INVENTARIO';
   return 'GENERAL';
 };
 

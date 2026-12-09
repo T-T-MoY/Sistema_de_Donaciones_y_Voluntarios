@@ -5,6 +5,8 @@ import { MapaSelectorUbicacion } from './MapaRecojo';
 import { useToast } from '../../context/ToastContext';
 import { useAuth } from '../../hooks/useAuth';
 import donacionApi, { leerError } from '../../api/donacion.api';
+import { ayudaApi } from '../../api/ayuda.api';
+import type { SolicitudAyuda } from '../../types/ayuda.types';
 import { descargarComprobante } from '../../utils/comprobantePdf';
 import {
   ETIQUETA_ESTADO_MATERIAL,
@@ -101,13 +103,16 @@ const DonacionFormModal = ({ isOpen, modo, donacion, campanaIdInicial, onClose, 
   const { exito, error: toastError } = useToast();
   const { usuario } = useAuth();
   const rolesAuth = (usuario?.roles?.length ? usuario.roles : [usuario?.rol || '']).map((r) => r.toLowerCase());
+  const esAdmin =
+    rolesAuth.includes('administrador') || rolesAuth.includes('admin');
   const esSoloVoluntario =
     (rolesAuth.includes('voluntario') || Boolean(usuario?.es_coordinador)) &&
-    !rolesAuth.includes('administrador') &&
-    !rolesAuth.includes('admin');
+    !esAdmin;
 
   const [catalogos, setCatalogos] = useState<CatalogosDonacion | null>(null);
   const [campanas, setCampanas] = useState<CampanaResumen[]>([]);
+  const [solicitudesAyuda, setSolicitudesAyuda] = useState<SolicitudAyuda[]>([]);
+  const [solicitudAyudaId, setSolicitudAyudaId] = useState<string>('');
   const [valores, setValores] = useState<DonacionFormValores>(valoresIniciales());
   const [errores, setErrores] = useState<ErroresForm>({});
   const [erroresServidor, setErroresServidor] = useState<string[]>([]);
@@ -162,6 +167,7 @@ const DonacionFormModal = ({ isOpen, modo, donacion, campanaIdInicial, onClose, 
     setIntento(false);
     setRegistrada(null);
     setFotos([]);
+    setSolicitudAyudaId('');
     setBusqueda('');
     setResultados(null);
     setErrorBusqueda('');
@@ -180,13 +186,21 @@ const DonacionFormModal = ({ isOpen, modo, donacion, campanaIdInicial, onClose, 
     setOrigenDireccion('CASA');
     setCargandoCat(true);
 
-    const promesas: Promise<unknown>[] = [donacionApi.catalogos(), donacionApi.campanasActivas(), !esPresencial && !edicion ? donacionApi.miUbicacion().catch(() => null) : Promise.resolve(null)];
+    const promesas: Promise<unknown>[] = [
+      donacionApi.catalogos(),
+      donacionApi.campanasActivas(),
+      !esPresencial && !edicion ? donacionApi.miUbicacion().catch(() => null) : Promise.resolve(null),
+      esAdmin && !edicion ? ayudaApi.solicitudes().catch(() => []) : Promise.resolve([]),
+    ];
 
     Promise.all(promesas)
-      .then(([cat, camp, extra]) => {
+      .then(([cat, camp, extra, sols]) => {
         if (!vivo) return;
         setCatalogos(cat as CatalogosDonacion);
         setCampanas(camp as CampanaResumen[]);
+        setSolicitudesAyuda(
+          Array.isArray(sols) ? (sols as SolicitudAyuda[]).filter((s) => s.estado === 'Aprobada' || s.estado === 'Pendiente') : []
+        );
         if (!esPresencial && extra && typeof extra === 'object') {
           const u = extra as { direccion: string | null; ubi_latitud: number | null; ubi_longitud: number | null };
           const tieneCasa = Boolean(u.direccion || (u.ubi_latitud !== null && u.ubi_longitud !== null));
@@ -208,7 +222,7 @@ const DonacionFormModal = ({ isOpen, modo, donacion, campanaIdInicial, onClose, 
     return () => {
       vivo = false;
     };
-  }, [isOpen, edicion, donacion, campanaIdInicial, esPresencial]);
+  }, [isOpen, edicion, donacion, campanaIdInicial, esPresencial, esAdmin]);
 
   const seleccionarDonante = (d: DonanteBusqueda) => {
     setDonante(d);
@@ -394,7 +408,11 @@ const DonacionFormModal = ({ isOpen, modo, donacion, campanaIdInicial, onClose, 
 
     setGuardando(true);
     try {
-      const payload = construirPayload(valores, esPresencial, esSoloVoluntario);
+      const payloadBase = construirPayload(valores, esPresencial, esSoloVoluntario);
+      const payload =
+        !edicion && valores.requiere_recojo && !valores.campana_id && solicitudAyudaId
+          ? { ...payloadBase, solicitud_ayuda_id: Number(solicitudAyudaId) }
+          : payloadBase;
       if (edicion && donacion) {
         await donacionApi.modificar(donacion.id_donacion, { ...payload, version: donacion.version });
         if (fotos.length) {
@@ -968,7 +986,10 @@ const DonacionFormModal = ({ isOpen, modo, donacion, campanaIdInicial, onClose, 
                       <select
                         id="f-campana_id"
                         value={valores.campana_id}
-                        onChange={(ev) => cambiar('campana_id', ev.target.value)}
+                        onChange={(ev) => {
+                          cambiar('campana_id', ev.target.value);
+                          if (ev.target.value) setSolicitudAyudaId('');
+                        }}
                         className={claseInput}
                       >
                         <option value="">📦 Directo al Inventario General (almacén central)</option>
@@ -980,6 +1001,27 @@ const DonacionFormModal = ({ isOpen, modo, donacion, campanaIdInicial, onClose, 
                       </select>
                     )}
                   </div>
+
+                  {!edicion && esAdmin && valores.requiere_recojo && !valores.campana_id && solicitudesAyuda.length > 0 && (
+                    <div>
+                      <label htmlFor="f-solicitud_ayuda_id" className={claseEtiqueta}>
+                        Asociar actividad de recojo a solicitud de ayuda (opcional)
+                      </label>
+                      <select
+                        id="f-solicitud_ayuda_id"
+                        value={solicitudAyudaId}
+                        onChange={(ev) => setSolicitudAyudaId(ev.target.value)}
+                        className={claseInput}
+                      >
+                        <option value="">Sin solicitud vinculada (tipo Almacén / Inventario)</option>
+                        {solicitudesAyuda.map((s) => (
+                          <option key={s.id_solicitud} value={s.id_solicitud}>
+                            🤝 {s.codigo} · {s.beneficiario_nombre} ({s.estado} · {s.tipo_ayuda})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
 
                   <section className="rounded-2xl border border-border bg-surface p-4 space-y-3">
                     <div className="flex flex-wrap items-center justify-between gap-2">
