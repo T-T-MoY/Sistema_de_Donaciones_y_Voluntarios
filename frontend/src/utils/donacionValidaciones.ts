@@ -13,11 +13,13 @@ const numero = (v: string): number | null => {
 };
 
 const dosDecimales = (n: number): boolean => Math.abs(Math.round(n * 100) - n * 100) < 1e-6;
+const voluntariosMinimos = (tamano: DonacionFormValores['recojo_tamano_carga']): number =>
+  tamano === 'GRANDE_PESADO' ? 3 : tamano === 'MEDIANO' ? 2 : 1;
 
 export const validarDonacionForm = (
   v: DonacionFormValores,
   cat: CatalogosDonacion,
-  opts: { vencimientoOriginal?: string | null; esPresencial?: boolean } = {}
+  opts: { vencimientoOriginal?: string | null; esPresencial?: boolean; incluirTransporte?: boolean } = {}
 ): ErroresForm => {
   const e: ErroresForm = {};
 
@@ -66,14 +68,23 @@ export const validarDonacionForm = (
 
   if (v.requiere_recojo) {
     if (!v.recojo_direccion.trim()) e.recojo_direccion = 'Ingresa la dirección donde se recoge la donación.';
+    if (!v.recojo_fecha) e.recojo_fecha = 'Indica la fecha en que estarás disponible para entregar la donación.';
+    else if (v.recojo_fecha <= hoyBolivia()) e.recojo_fecha = 'La fecha de recojo debe ser posterior a hoy.';
+    if (!v.recojo_hora_inicio || !v.recojo_hora_fin) e.recojo_hora_inicio = 'Indica el rango horario en que estarás presente.';
+    else if (v.recojo_hora_inicio >= v.recojo_hora_fin) e.recojo_hora_fin = 'La hora de fin debe ser posterior a la hora de inicio.';
     if (!v.recojo_descripcion_carga.trim()) e.recojo_descripcion_carga = 'Describe qué es la donación para definir el transporte.';
-    if (opts.esPresencial) {
+    if (!Number.isInteger(v.recojo_voluntarios_requeridos) ||
+        v.recojo_voluntarios_requeridos < voluntariosMinimos(v.recojo_tamano_carga) ||
+        v.recojo_voluntarios_requeridos > 10) {
+      e.recojo_voluntarios_requeridos = `Indica entre ${voluntariosMinimos(v.recojo_tamano_carga)} y 10 voluntarios para esta carga.`;
+    }
+    if (opts.incluirTransporte) {
       const sinCosto = TRANSPORTES_SIN_COSTO.includes(v.recojo_tipo_transporte);
       if (!sinCosto) {
         const costo = numero(v.recojo_costo_bob);
         if (costo === null || costo < 0) e.recojo_costo_bob = 'Ingresa un monto válido en Bs (0 o mayor).';
         else if (costo > 0 && v.recojo_financiado_por === 'NINGUNO') {
-          e.recojo_financiado_por = 'Indica si lo pagó el donante o la asociación.';
+          e.recojo_financiado_por = 'Indica si lo pagará el donante o la asociación.';
         }
       }
     }
@@ -82,7 +93,7 @@ export const validarDonacionForm = (
   return e;
 };
 
-export const construirPayload = (v: DonacionFormValores, esPresencial = false): Record<string, unknown> => {
+export const construirPayload = (v: DonacionFormValores, esPresencial = false, incluirTransporte = false): Record<string, unknown> => {
   const sinCosto = TRANSPORTES_SIN_COSTO.includes(v.recojo_tipo_transporte);
   const costoNum = sinCosto ? 0 : (numero(v.recojo_costo_bob) ?? 0);
 
@@ -100,33 +111,23 @@ export const construirPayload = (v: DonacionFormValores, esPresencial = false): 
   }
 
   if (v.requiere_recojo) {
-    base.recojo = esPresencial
-      ? {
-          voluntario_usuario_id: v.recojo_voluntario_id ? Number(v.recojo_voluntario_id) : null,
-          direccion_recojo: v.recojo_direccion.trim(),
-          latitud: v.recojo_latitud,
-          longitud: v.recojo_longitud,
-          descripcion_carga: v.recojo_descripcion_carga.trim(),
-          tamano_carga: v.recojo_tamano_carga,
-          tipo_transporte: v.recojo_tipo_transporte,
-          costo_transporte_bob: costoNum,
-          financiado_por: sinCosto || costoNum === 0 ? 'NINGUNO' : v.recojo_financiado_por,
-          estado_recojo: v.recojo_estado,
-          observaciones: v.recojo_observaciones.trim() || null,
-        }
-      : {
-          voluntario_usuario_id: null,
-          direccion_recojo: v.recojo_direccion.trim(),
-          latitud: v.recojo_latitud,
-          longitud: v.recojo_longitud,
-          descripcion_carga: v.recojo_descripcion_carga.trim(),
-          tamano_carga: v.recojo_tamano_carga,
-          tipo_transporte: 'TRANSPORTE_PROPIO',
-          costo_transporte_bob: 0,
-          financiado_por: 'NINGUNO',
-          estado_recojo: 'PENDIENTE',
-          observaciones: v.recojo_observaciones.trim() || null,
-        };
+    base.recojo = {
+      voluntario_usuario_id: null,
+      direccion_recojo: v.recojo_direccion.trim(),
+      fecha_programada: v.recojo_fecha,
+      hora_inicio: v.recojo_hora_inicio,
+      hora_fin: v.recojo_hora_fin,
+      latitud: v.recojo_latitud,
+      longitud: v.recojo_longitud,
+      descripcion_carga: v.recojo_descripcion_carga.trim(),
+      tamano_carga: v.recojo_tamano_carga,
+      voluntarios_requeridos: v.recojo_voluntarios_requeridos,
+      tipo_transporte: incluirTransporte ? v.recojo_tipo_transporte : 'TRANSPORTE_PROPIO',
+      costo_transporte_bob: incluirTransporte ? costoNum : 0,
+      financiado_por: incluirTransporte && !sinCosto && costoNum > 0 ? v.recojo_financiado_por : 'NINGUNO',
+      estado_recojo: 'PENDIENTE',
+      observaciones: v.recojo_observaciones.trim() || null,
+    };
   }
 
   if (v.tipo_donacion === 'ECONOMICO') {
@@ -168,15 +169,17 @@ export const valoresIniciales = (): DonacionFormValores => ({
   id_estante: '',
   posicion_detalle: '',
   requiere_recojo: false,
-  recojo_voluntario_id: '',
   recojo_direccion: '',
+  recojo_fecha: '',
+  recojo_hora_inicio: '09:00',
+  recojo_hora_fin: '12:00',
   recojo_latitud: null,
   recojo_longitud: null,
   recojo_descripcion_carga: '',
   recojo_tamano_carga: 'PEQUENO',
+  recojo_voluntarios_requeridos: 1,
   recojo_tipo_transporte: 'TRANSPORTE_PROPIO',
   recojo_costo_bob: '0',
   recojo_financiado_por: 'NINGUNO',
-  recojo_estado: 'PENDIENTE',
   recojo_observaciones: '',
 });

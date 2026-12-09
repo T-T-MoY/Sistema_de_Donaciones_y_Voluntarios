@@ -2,9 +2,8 @@
  * ============================================================================
  * ARCHIVO: DonacionDetalleModal.tsx
  * COMPONENTE: Detalle de una donación (CU Consultar historial: paso "detalle").
- * Para el Administrador habilita Modificar, Anular, Recepción, Asignar y
- * gestión de logística de recojo; para Voluntario habilita actualización de
- * estado y logística del recojo.
+ * Para el Administrador habilita gestión de donaciones; el voluntario responsable
+ * acepta y actualiza el seguimiento del recojo.
  * ============================================================================
  */
 
@@ -41,7 +40,6 @@ import type {
   FinanciadoPor,
   RolDonaciones,
   TipoTransporteRecojo,
-  VoluntarioRecojo,
 } from '../../types/donacion.types';
 import {
   btnPeligroSuave,
@@ -91,9 +89,7 @@ const DonacionDetalleModal = ({ donacionId, rol, onClose, onCambio }: Props) => 
   const esBeneficiario = rol === 'Beneficiario';
 
   const [actualizandoRecojo, setActualizandoRecojo] = useState(false);
-  const [voluntarios, setVoluntarios] = useState<VoluntarioRecojo[]>([]);
   const [editRecojoAbierto, setEditRecojoAbierto] = useState(false);
-  const [recVolId, setRecVolId] = useState('');
   const [recTransp, setRecTransp] = useState<TipoTransporteRecojo>('TRANSPORTE_PROPIO');
   const [recCosto, setRecCosto] = useState('0');
   const [recFinanciado, setRecFinanciado] = useState<FinanciadoPor>('NINGUNO');
@@ -146,11 +142,9 @@ const DonacionDetalleModal = ({ donacionId, rol, onClose, onCambio }: Props) => 
 
   useEffect(() => {
     if (!detalle?.recojo || (!esAdmin && !esVoluntario)) return;
-    setRecVolId(detalle.recojo.voluntario_usuario_id ? String(detalle.recojo.voluntario_usuario_id) : '');
     setRecTransp(detalle.recojo.tipo_transporte);
     setRecCosto(String(detalle.recojo.costo_transporte_bob));
     setRecFinanciado(detalle.recojo.financiado_por);
-    donacionApi.voluntariosRecojo().then(setVoluntarios).catch(() => setVoluntarios([]));
   }, [detalle?.recojo, esAdmin, esVoluntario]);
 
   const trasCambio = (): void => {
@@ -173,7 +167,7 @@ const DonacionDetalleModal = ({ donacionId, rol, onClose, onCambio }: Props) => 
   };
 
   const cambiarEstadoRecojo = async (nuevoEstado: EstadoRecojo): Promise<void> => {
-    if (!detalle) return;
+    if (!detalle?.recojo) return;
     setActualizandoRecojo(true);
     try {
       await donacionApi.actualizarRecojo(detalle.id_donacion, { estado_recojo: nuevoEstado });
@@ -193,12 +187,11 @@ const DonacionDetalleModal = ({ donacionId, rol, onClose, onCambio }: Props) => 
       const sinCosto = TRANSPORTES_SIN_COSTO.includes(recTransp);
       await donacionApi.actualizarRecojo(detalle.id_donacion, {
         estado_recojo: detalle.recojo.estado_recojo,
-        voluntario_usuario_id: recVolId ? Number(recVolId) : null,
         tipo_transporte: recTransp,
         costo_transporte_bob: sinCosto ? 0 : Number(recCosto || 0),
         financiado_por: sinCosto ? 'NINGUNO' : recFinanciado,
       });
-      exito('Voluntario y transporte actualizados.', 'Recojo actualizado');
+      exito('Datos de transporte actualizados.', 'Recojo actualizado');
       setEditRecojoAbierto(false);
       trasCambio();
     } catch (e) {
@@ -469,6 +462,8 @@ const DonacionDetalleModal = ({ donacionId, rol, onClose, onCambio }: Props) => 
                 <dl className="grid grid-cols-1 gap-x-6 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
                   <Dato etiqueta="Voluntario que recoge">{detalle.recojo.voluntario_nombre ?? 'Sin asignar'}</Dato>
                   <Dato etiqueta="Dirección de recojo">{detalle.recojo.direccion_recojo}</Dato>
+                  <Dato etiqueta="Fecha programada">{formatoFecha(detalle.recojo.fecha_programada)}</Dato>
+                  <Dato etiqueta="Disponibilidad del donante">{detalle.recojo.hora_inicio} a {detalle.recojo.hora_fin}</Dato>
                   <Dato etiqueta="Qué se recoge">{detalle.recojo.descripcion_carga}</Dato>
                   <Dato etiqueta="Tamaño / Peso">{ETIQUETA_TAMANO_CARGA[detalle.recojo.tamano_carga]}</Dato>
                   <Dato etiqueta="Transporte">{ETIQUETA_TRANSPORTE[detalle.recojo.tipo_transporte]}</Dato>
@@ -483,16 +478,16 @@ const DonacionDetalleModal = ({ donacionId, rol, onClose, onCambio }: Props) => 
                   )}
                 </dl>
 
-                {(esAdmin || esVoluntario) && (
+                {esVoluntario && !esAdmin ? (
                   <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3">
-                    <span className="text-xs font-bold text-text-muted">Actualizar estado:</span>
+                    <span className="text-xs font-bold text-text-muted">Actualizar estado (solo voluntario):</span>
                     {(['PENDIENTE', 'EN_CAMINO', 'RECOGIDA', 'ENTREGADA_ALMACEN'] as EstadoRecojo[]).map((est) => (
                       <button
                         key={est}
                         type="button"
-                        disabled={actualizandoRecojo || detalle.recojo?.estado_recojo === est}
+                        disabled={actualizandoRecojo || detalle.recojo?.estado_recojo === est || detalle.recojo?.estado_recojo === 'ENTREGADA_ALMACEN'}
                         onClick={() => void cambiarEstadoRecojo(est)}
-                        className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors ${
+                        className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition-colors disabled:opacity-60 ${
                           detalle.recojo?.estado_recojo === est
                             ? 'bg-primary text-on-primary'
                             : 'border border-border bg-surface-elevated text-text-muted hover:text-text'
@@ -501,29 +496,24 @@ const DonacionDetalleModal = ({ donacionId, rol, onClose, onCambio }: Props) => 
                         {ETIQUETA_ESTADO_RECOJO[est]}
                       </button>
                     ))}
-                    <button
-                      type="button"
-                      onClick={() => setEditRecojoAbierto((v) => !v)}
-                      className="ml-auto rounded-lg border border-primary/40 bg-primary-soft px-2.5 py-1 text-xs font-bold text-primary hover:bg-primary hover:text-on-primary"
-                    >
-                      {editRecojoAbierto ? 'Cerrar logística' : 'Asignar voluntario / transporte'}
-                    </button>
+                    {detalle.recojo.estado_recojo !== 'ENTREGADA_ALMACEN' && (
+                      <button
+                        type="button"
+                        onClick={() => setEditRecojoAbierto((v) => !v)}
+                        className="ml-auto rounded-lg border border-primary/40 bg-primary-soft px-2.5 py-1 text-xs font-bold text-primary hover:bg-primary hover:text-on-primary"
+                      >
+                        {editRecojoAbierto ? 'Cerrar transporte' : 'Editar transporte y pasajes'}
+                      </button>
+                    )}
                   </div>
+                ) : (
+                  <p className="border-t border-border pt-3 text-xs text-text-muted">
+                    ℹ️ El transporte, los pasajes gastados y el avance del recojo (<strong>En camino → Recogida → Entregada en almacén</strong>) los actualiza únicamente el voluntario encargado. Desde aquí puedes monitorear el estado en tiempo real y luego registrar la recepción en almacén y asignaciones a beneficiarios.
+                  </p>
                 )}
 
-                {(esAdmin || esVoluntario) && editRecojoAbierto && (
+                {esVoluntario && !esAdmin && editRecojoAbierto && (
                   <div className="grid grid-cols-1 gap-3 rounded-xl border border-border bg-surface-elevated p-3 sm:grid-cols-2">
-                    <div>
-                      <label className={claseEtiqueta}>Voluntario asignado</label>
-                      <select value={recVolId} onChange={(e) => setRecVolId(e.target.value)} className={claseInput}>
-                        <option value="">Sin asignar</option>
-                        {voluntarios.map((v) => (
-                          <option key={v.id_usuario} value={v.id_usuario}>
-                            {v.nombre} {v.apellido}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
                     <div>
                       <label className={claseEtiqueta}>Medio de transporte</label>
                       <select
@@ -561,15 +551,28 @@ const DonacionDetalleModal = ({ donacionId, rol, onClose, onCambio }: Props) => 
                     {!TRANSPORTES_SIN_COSTO.includes(recTransp) && (
                       <>
                         <div>
-                          <label className={claseEtiqueta}>Gasto transporte (Bs)</label>
-                          <input
-                            type="number"
-                            min={0}
-                            step={0.5}
-                            value={recCosto}
-                            onChange={(e) => setRecCosto(e.target.value)}
-                            className={claseInput}
-                          />
+                          <label className={claseEtiqueta}>Gasto en pasajes / flete (Bs)</label>
+                          <div className="flex gap-1.5">
+                            <input
+                              type="number"
+                              min={0}
+                              step={0.5}
+                              value={recCosto}
+                              onChange={(e) => setRecCosto(e.target.value)}
+                              className={claseInput}
+                            />
+                            <button
+                              type="button"
+                              title="Multiplicar por 2 (ida y vuelta)"
+                              onClick={() => {
+                                const n = Number(recCosto) || 0;
+                                setRecCosto((n * 2).toFixed(2));
+                              }}
+                              className="shrink-0 rounded-xl border border-border bg-surface px-2.5 text-xs font-bold text-primary hover:bg-primary-soft"
+                            >
+                              ×2
+                            </button>
+                          </div>
                         </div>
                         <div>
                           <label className={claseEtiqueta}>¿Quién cubrió el gasto?</label>

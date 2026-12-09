@@ -34,28 +34,23 @@ test(
       const seed = new Client({ ...config, database });
       await seed.connect();
       try {
-        for (const file of [
-          '01_schema.sql',
-          '02_inserts.sql',
-          '08_solicitudes_actividades.sql',
-          '11_gestion_ayudas.sql',
-          'migraciones/07_beneficiario_documentos_foto.sql',
-        ])
+        for (const file of ['schemas.sql', 'inserts.sql']) {
           await seed.query(
-            fs.readFileSync(
-              path.resolve(__dirname, '../../database', file),
-              'utf8',
-            ),
+            fs.readFileSync(path.resolve(__dirname, '../../database', file), 'utf8'),
           );
-        await seed.query(
-          fs.readFileSync(
-            path.resolve(
-              __dirname,
-              '../../database/migraciones/04_beneficiarios_ayudas.sql',
-            ),
-            'utf8',
-          ),
-        );
+        }
+        await seed.query(`
+          DELETE FROM apoyo_evidencia;
+          DELETE FROM solicitud_ayuda_adjunto;
+          DELETE FROM apoyo_historial;
+          DELETE FROM apoya_a;
+          DELETE FROM evaluacion_ayuda;
+          UPDATE asignacion_donacion SET solicitud_ayuda_id = NULL;
+          DELETE FROM solicitud_ayuda;
+          DELETE FROM beneficiario_solicitud_documento;
+          DELETE FROM beneficiario_ayuda_ficha WHERE id_usuario NOT IN (3, 4, 5);
+          DELETE FROM beneficiario WHERE id_usuario NOT IN (3, 4, 5);
+        `);
       } finally {
         await seed.end();
       }
@@ -128,9 +123,15 @@ test(
       await pool.query(
         'UPDATE asignacion_donacion SET beneficiario_usuario_id=3 WHERE id_asignacion=2',
       );
-      const ficha = (await req('/ayudas/beneficiarios', admin)).data.find(
+      const fichaBase = (await req('/ayudas/beneficiarios', admin)).data.find(
         (f) => f.id_usuario === 3,
       );
+      const ficha = {
+        ...fichaBase,
+        tipo_documento_complementario: 'Otro',
+      };
+      const fotoPerfil =
+        'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a4XcAAAAASUVORK5CYII=';
       let nuevaFicha, solicitud, apoyo, adjunto;
       await t.test(
         'requiere autenticación y limita al beneficiario a su ficha',
@@ -188,6 +189,8 @@ test(
             ...ficha,
             nombre: 'Prueba',
             apellido: 'Beneficiaria',
+            tipo_documento_complementario: 'Otro',
+            foto_perfil: fotoPerfil,
             documento: '987654321',
             correo: 'beneficiaria@example.test',
             password: 'Prueba123',
@@ -224,6 +227,8 @@ test(
             ...ficha,
             nombre: 'Diego',
             apellido: 'Ramirez Soto',
+            tipo_documento_complementario: 'Otro',
+            foto_perfil: fotoPerfil,
             documento: '987654323',
             correo: 'diego.ramirez@gmail.com',
             usuario_existente_id: 6,

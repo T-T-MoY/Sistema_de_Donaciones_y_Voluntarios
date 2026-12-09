@@ -85,6 +85,10 @@ export const donacionController = {
     res.status(200).json(await donacionService.listarGastosRecojo(req.query));
   }),
 
+  fondoEconomico: manejar(async (_req, res) => {
+    res.status(200).json(await donacionService.obtenerFondoEconomico());
+  }),
+
   beneficiariosAsignables: manejar(async (_req, res) => {
     res.status(200).json(await donacionService.beneficiariosAsignables());
   }),

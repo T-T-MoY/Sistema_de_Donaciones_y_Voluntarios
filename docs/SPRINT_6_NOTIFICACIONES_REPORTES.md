@@ -31,7 +31,7 @@ Al pulsar una notificación se intenta marcarla como leída; se navega aunque es
 | Actividades y participación | `/campanas?seccion=actividades` |
 | Las demás | Solo se marcan como leídas |
 
-No requiere una migración adicional; necesita la migración 15.
+En instalaciones nuevas, estas estructuras forman parte de `database/schemas.sql`.
 
 Para probarlo:
 
@@ -71,29 +71,11 @@ API: `GET /api/sprint6/reportes/avanzado` y `GET /api/sprint6/reportes/opciones`
 - Nuevo `GET /api/health/db` para comprobar la conexión con PostgreSQL.
 - `compose.yaml` define `DB_HOST=db` para el backend dentro de Docker.
 
-## 2. Actualizar una copia existente
+## 2. Instalación y actualización
 
-1. Descarga los cambios: `git pull`.
-2. Si tu base ya tiene datos, haz un respaldo y aplica la migración 15. **No uses `docker compose down -v`**: borra los datos. Una base nueva con Docker la aplica sola.
-3. Con Docker: `docker compose up -d --build -V` (`-V` renueva las dependencias del frontend, no borra la base). En modo local: `npm install` y reinicia backend y frontend.
+En una instalación nueva, `database/schemas.sql` incluye las tablas, funciones y disparadores de Sprint 6; `database/inserts.sql` carga los datos iniciales. Docker procesa ambos archivos, en ese orden, únicamente cuando el volumen de PostgreSQL está vacío.
 
-### Migración 15 en una base con datos
-
-`database/15_sprint6_notificaciones_bajas_reportes.sql` añade tablas, columnas y disparadores, y reemplaza las restricciones de estado de voluntarios y la función que registra su historial. Requiere las tablas base, incluidas las de correo (`sprint6_*`, definidas en `01_schema.sql`). En bases antiguas, si falta la actualización del módulo de entregas, ejecuta antes `database/migraciones/10_entregas_voluntarios_notificaciones.sql`.
-
-Con Docker, desde la raíz del proyecto y en PowerShell:
-
-```powershell
-docker compose up -d db
-docker exec postgres-db-donaciones_y_voluntariado sh -c 'pg_dump -U $POSTGRES_USER -d $POSTGRES_DB -f /tmp/respaldo.sql'
-docker cp postgres-db-donaciones_y_voluntariado:/tmp/respaldo.sql ../respaldo_antes_sprint6.sql
-docker cp database/15_sprint6_notificaciones_bajas_reportes.sql postgres-db-donaciones_y_voluntariado:/tmp/15.sql
-docker exec postgres-db-donaciones_y_voluntariado sh -c 'psql -U $POSTGRES_USER -d $POSTGRES_DB -v ON_ERROR_STOP=1 -f /tmp/15.sql'
-```
-
-El respaldo contiene datos: guárdalo fuera del repositorio y no lo subas a Git.
-
-Con PostgreSQL local, haz el respaldo y ejecuta el archivo desde pgAdmin (Query Tool).
+Estos archivos consolidados no deben ejecutarse como migración en una instalación existente: incluyen el esquema inicial y datos de prueba. Conserva un respaldo y prepara una migración específica antes de actualizar. No uses `docker compose down -v` si necesitas conservar los datos.
 
 ### Correo (Brevo)
 
@@ -114,48 +96,11 @@ La clave es una *API key* de Brevo (no la clave SMTP) y el remitente debe estar 
 
 Si la primera falla, el backend no está escuchando en el puerto 4000. Si la primera funciona y la segunda devuelve 503, el backend no conecta con PostgreSQL.
 
-## 4. Corrección del error en los scripts 12 y 13
+## 4. Seeds y notificaciones
 
-### Problema
+La consolidación ordena las extensiones del esquema antes de cargar los datos iniciales:
 
-Al crear una base desde cero con Docker, la inicialización fallaba:
+- Las columnas complementarias del beneficiario existen antes de cargar sus datos.
+- La restricción de estado del beneficiario admite los estados usados por los registros iniciales.
 
-- `12_seed_beneficiarios_ayudas.sql`: no existía la columna `tipo_documento_complementario` (la crea la migración 07).
-- `13_seed_solicitudes_beneficiarios.sql`: el estado `Corregir` violaba la restricción `beneficiario_estado_check` (la corrige la migración 13).
-
-La causa es que PostgreSQL en Docker solo ejecuta los archivos del primer nivel de `database/`, no los de `database/migraciones/`.
-
-### Solución
-
-`database/11_z_aplicar_migraciones.sql` ejecuta, antes de los scripts 12 y 13, estas migraciones:
-
-- `07_beneficiario_documentos_foto.sql`
-- `12_solicitud_beneficiario_documentos.sql`
-- `13_estado_beneficiario_corregir.sql`
-- `14_beneficiario_historial_revision.sql` (crea una tabla que usa el backend)
-
-Si un futuro script de datos necesita otra migración, hay que añadirla en ese archivo.
-
-### Con Docker
-
-En una base nueva se aplica automáticamente con `docker compose up -d --build`. Los scripts de inicio solo se ejecutan cuando el volumen de la base está vacío.
-
-Si tu base quedó a medias por este error, hay que recrearla. **`docker compose down -v` borra todos los datos de la base**: úsalo solo en ese caso, y haz antes un respaldo si hay algo que conservar. Después ejecuta `docker compose up -d --build`.
-
-Si tu base ya funciona y tiene datos, no la borres: haz un respaldo y ejecuta las migraciones que le falten.
-
-### Sin Docker (pgAdmin u otro gestor)
-
-`11_z_aplicar_migraciones.sql` usa el comando `\ir`, propio de `psql`, por lo que **no debe ejecutarse** en el editor de consultas. En una base nueva y vacía, ejecuta estos archivos de `database/` en este orden:
-
-1. `01_schema.sql`
-2. `02_inserts.sql`
-3. `08_solicitudes_actividades.sql`
-4. `11_gestion_ayudas.sql`
-5. `migraciones/07_beneficiario_documentos_foto.sql`
-6. `migraciones/12_solicitud_beneficiario_documentos.sql`
-7. `migraciones/13_estado_beneficiario_corregir.sql`
-8. `migraciones/14_beneficiario_historial_revision.sql`
-9. `12_seed_beneficiarios_ayudas.sql`
-10. `13_seed_solicitudes_beneficiarios.sql`
-11. `15_sprint6_notificaciones_bajas_reportes.sql`
+`database/inserts.sql` activa temporalmente `app.seed_mode` para impedir notificaciones automáticas provocadas por datos de ejemplo, y lo desactiva al terminar. Las notificaciones reales quedan habilitadas una vez inicializado el sistema.

@@ -2,7 +2,7 @@
 import { Router } from 'express';
 import multer from 'multer';
 import type { Request, Response, NextFunction } from 'express';
-import { verificarToken } from '../middlewares/authMiddleware';
+import { verificarToken, esCoordinadorOAdmin } from '../middlewares/authMiddleware';
 import { requerirRol } from '../middlewares/donacionAccess';
 import { donacionController as c } from '../controllers/donacionController';
 import { DonacionValidationError } from '../validators/donacionValidator';
@@ -47,6 +47,7 @@ router.use(verificarToken);
 const admin = requerirRol('Administrador');
 const todos = requerirRol('Administrador', 'Donante', 'Voluntario', 'Beneficiario');
 const registran = requerirRol('Administrador', 'Voluntario');
+const voluntario = requerirRol('Voluntario');
 
 router.get('/inventario', admin, c.inventario);
 router.patch('/inventario/:id(\\d+)/ubicacion', admin, c.reubicarInventario);
@@ -60,7 +61,8 @@ router.get('/donantes/buscar', registran, c.buscarDonantes);
 router.post('/donantes/rapido', registran, c.crearDonanteRapido);
 router.get('/voluntarios-recojo', registran, c.voluntariosRecojo);
 router.get('/recojos', registran, c.listarRecojosMapa);
-router.get('/gastos-recojo', admin, c.gastosRecojo);
+router.get('/gastos-recojo', esCoordinadorOAdmin, c.gastosRecojo);
+router.get('/fondo-economico', esCoordinadorOAdmin, c.fondoEconomico);
 router.get('/beneficiarios-asignables', admin, c.beneficiariosAsignables);
 
 router.get('/reportes', admin, c.reporte);
@@ -77,7 +79,7 @@ router.post('/', c.registrarPropia);
 router.get('/:id(\\d+)/fotos', todos, c.fotos);
 router.post('/:id(\\d+)/fotos', todos, fotosUpload.array('fotos', 5), c.subirFotos);
 router.get('/:id(\\d+)/fotos/:fotoId(\\d+)', todos, c.verFoto);
-router.patch('/:id(\\d+)/recojo', registran, c.actualizarRecojo);
+router.patch('/:id(\\d+)/recojo', voluntario, c.actualizarRecojo);
 
 router.get('/', todos, c.listar);
 router.get('/:id(\\d+)', todos, c.obtener);

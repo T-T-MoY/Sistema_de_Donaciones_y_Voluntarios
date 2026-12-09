@@ -38,6 +38,7 @@ import SeguimientoPage from './pages/voluntarios/SeguimientoPage';
 import DisponibilidadEquipoPage from './pages/voluntarios/DisponibilidadEquipoPage';
 import AsistenciaPage from './pages/voluntarios/AsistenciaPage';
 import MiDisponibilidadPage from './pages/voluntarios/MiDisponibilidadPage';
+import RecojosDisponiblesPage from './pages/voluntarios/RecojosDisponiblesPage';
 import ReportesNotificacionesPage from './pages/ReportesNotificacionesPage';
 import CampanaNotificacionPage from './pages/sprint6/CampanaNotificacionPage';
 
@@ -97,6 +98,11 @@ function App() {
                   element={<DisponibilidadEquipoPage />}
                 />
                 <Route path="asistencia" element={<AsistenciaPage />} />
+              </Route>
+
+              {/* Voluntario: aceptación y seguimiento de recojos */}
+              <Route element={<RutasPorRol roles={['Voluntario']} />}>
+                <Route path="recojos" element={<RecojosDisponiblesPage />} />
               </Route>
 
               {/* Voluntario / Coordinador (Sección 5) */}

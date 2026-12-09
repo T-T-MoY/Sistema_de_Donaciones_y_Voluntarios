@@ -61,8 +61,8 @@
 
 Una plataforma web para gestionar el ciclo completo de la ayuda solidaria:
 
-- **Donantes** registran donaciones (alimentos, materiales o aportes económicos), adjuntan fotografías, consultan el seguimiento y descargan comprobantes.
-- **Voluntarios** registran su disponibilidad semanal, se inscriben a actividades de campañas y acumulan historial y horas acreditadas.
+- **Donantes** registran donaciones (alimentos, materiales o aportes económicos), indican fecha y rango horario obligatorio cuando solicitan recojo, adjuntan fotografías, consultan el seguimiento y descargan comprobantes.
+- **Voluntarios** registran su disponibilidad semanal, aceptan recojos compatibles con sus horarios, actualizan el avance de cada retiro y acumulan historial y horas acreditadas.
 - **Coordinadores** revisan solicitudes de voluntariado, consultan la disponibilidad del equipo y registran la asistencia de voluntarios en actividades.
 - **Beneficiarios** (persona, familia o institución) gestionan su ficha, envían solicitudes de ayuda con adjuntos y reciben entregas/apoyos trazables.
 - **Administradores** gestionan cuentas, campañas, actividades, recepciones, inventario, asignaciones, entregas, seguimiento global, reportes y notificaciones masivas o programadas.
@@ -132,6 +132,8 @@ npm run dev
 ```
 
 > Para configurar otra URL de API, crear `frontend/.env` con `VITE_API_URL`. En desarrollo local, el cliente compartido (`api/client.ts`) usa `http://localhost:4000/api` como fallback.
+>
+> **Base de datos:** una instalación nueva carga `database/schemas.sql` y luego `database/inserts.sql`. Docker solo ejecuta estos archivos cuando el volumen está vacío. No elimines un volumen con datos para volver a inicializarlo; el esquema consolidado está destinado a instalaciones nuevas, no a actualizar bases existentes.
 
 ### 2.3 URLs
 
@@ -177,6 +179,8 @@ Invoke-RestMethod http://localhost:4000/api/usuarios `
   - `/voluntarios/disponibilidad-equipo`: consulta de horarios y actividades del equipo (Coordinador/Admin).
   - `/voluntarios/asistencia`: control de asistencia a actividades (Coordinador).
   - `/mi-disponibilidad` y `/voluntarios/mi-disponibilidad`: gestión de bloques horarios personales.
+  - `/voluntarios/recojos`: bandeja de recojos disponibles y propios; el voluntario acepta solo si su disponibilidad semanal coincide con el horario solicitado y registra en camino, recogida y entrega a la asociación.
+  - El administrador supervisa el estado, pero ya no puede aceptar ni actualizar el seguimiento operativo del recojo.
 - **Beneficiarios y Ayudas (`/beneficios`)**: fichas de beneficiario, solicitudes de ayuda con adjuntos, evaluaciones, apoyos y evidencias fotográficas de entrega.
 - **Reportes y Notificaciones (`/reportes`)**: generación de reportes por rango de fechas, exportación CSV, envío inmediato o programado de correos con cola en segundo plano (cada 30 s) y reintento manual. Incluye notificaciones internas, baja de voluntarios y rankings ([detalle del Sprint 6](docs/SPRINT_6_NOTIFICACIONES_REPORTES.md)).
 
@@ -367,15 +371,8 @@ Sistema de Donaciones y Voluntariados/
 │   └── INTEGRACION_CAMPANAS_SOLICITUDES.md
 │
 ├── database/
-│   ├── 01_schema.sql                    # Usuarios, Donaciones/Inventario, Campañas/Actividades + triggers
-│   ├── 02_inserts.sql                   # Seeds iniciales (17 usuarios, catálogos, campañas, donaciones)
-│   ├── 03_gestion_voluntarios.sql       # disponibilidad_voluntario, historial_voluntario
-│   ├── 04_beneficiarios_ayudas.sql      # fichas, solicitudes, evaluaciones, apoya_a, adjuntos
-│   ├── 04_historial_solicitudes_voluntarios.sql # trigger trg_historial_voluntario_estado
-│   ├── 04_inserts_gestion_voluntarios.sql       # datos de prueba de disponibilidad
-│   ├── 05_evidencias_entrega.sql        # apoyo_evidencia
-│   ├── 06_entregas_beneficiarios.sql    # entrega_donacion y control de salidas
-│   └── 15_sprint6_notificaciones_bajas_reportes.sql # notificaciones internas, bajas y reportes
+│   ├── schemas.sql                      # Esquema consolidado y migraciones para instalación nueva
+│   └── inserts.sql                      # Catálogos y datos iniciales/de prueba
 │
 ├── backend/
 │   ├── Dockerfile
@@ -432,25 +429,13 @@ Sistema de Donaciones y Voluntariados/
 
 ## 8. Base de datos
 
-### 8.1 Scripts y orden de ejecución
+### 8.1 Inicialización de la base de datos
 
-Los scripts en `database/` se ejecutan alfabéticamente cuando PostgreSQL inicializa un volumen vacío (`/docker-entrypoint-initdb.d`).
+En un volumen vacío, Compose carga `database/schemas.sql` antes de `database/inserts.sql`. Estos dos archivos concentran el esquema, las migraciones históricas necesarias para una instalación limpia y los datos iniciales. Las notificaciones se silencian durante la carga de datos de ejemplo.
 
-En bases de datos existentes, aplicar los nuevos scripts de migración manualmente; los scripts de inicialización no se vuelven a ejecutar sobre un volumen ya creado. Para solicitudes de participación en actividades, ejecutar `database/08_solicitudes_actividades.sql`. Para el Sprint 6, seguir su [guía](docs/SPRINT_6_NOTIFICACIONES_REPORTES.md).
+Los scripts de inicialización de PostgreSQL no se ejecutan de nuevo sobre un volumen existente. No uses `docker compose down -v` para actualizar una base con datos: el comando borra el volumen. `schemas.sql` e `inserts.sql` no son una migración segura para bases existentes; conserva un respaldo y prepara una migración específica antes de actualizar una instalación previa.
 
-| Script                                        | Contenido principal                                                                                      |
-| --------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| `01_schema.sql`                               | Núcleo de Usuarios (5 tablas), Donaciones/Inventario (11 tablas + 3 triggers), Campañas/Actividades (4 tablas + 2 triggers) |
-| `02_inserts.sql`                              | 17 usuarios, catálogos (`unidad_medida`, `donacion_categoria`), 8 campañas, 8 donaciones, recepciones, asignaciones y actividades |
-| `03_gestion_voluntarios.sql`                  | `disponibilidad_voluntario`, `historial_voluntario`                                                      |
-| `04_beneficiarios_ayudas.sql`                 | `beneficiario_ayuda_ficha`, `solicitud_ayuda`, `evaluacion_ayuda`, `apoya_a`, `apoyo_historial`, `solicitud_ayuda_adjunto` |
-| `04_historial_solicitudes_voluntarios.sql`    | Trigger `trg_historial_voluntario_estado` sobre cambios de estado en `voluntario`                        |
-| `04_inserts_gestion_voluntarios.sql`          | Horarios iniciales de disponibilidad para voluntarios de prueba                                          |
-| `05_evidencias_entrega.sql`                   | `apoyo_evidencia`                                                                                        |
-| `06_entregas_beneficiarios.sql`               | `entrega_donacion`, ajustes a `inventario_destino` y función `fn_controlar_salida_inventario`            |
-| `08_solicitudes_actividades.sql`              | Estados de solicitud para participación en actividades y control de cupos al aprobarlas                 |
-| `11_z_aplicar_migraciones.sql`                | Ejecuta las migraciones que necesitan los datos de ejemplo 12 y 13                                       |
-| `15_sprint6_notificaciones_bajas_reportes.sql` | `notificacion_usuario`, `voluntario_baja`, disparadores de avisos y funciones de baja y reportes        |
+La guía funcional de notificaciones, bajas y reportes está en [Sprint 6](docs/SPRINT_6_NOTIFICACIONES_REPORTES.md).
 
 ### 8.2 Tablas y triggers principales
 
@@ -717,26 +702,27 @@ La identidad combina **azul institucional** (`--color-primary`) con **guindo/mag
 PORT=4000
 NODE_ENV=development
 
-# PostgreSQL
-DB_USER=admin
-DB_PASSWORD=cambia_esta_clave
-DB_HOST=db
+# PostgreSQL (Compose reemplaza DB_HOST por "db" dentro del backend)
+DB_USER=donaciones_app
+DB_PASSWORD=una_clave_aleatoria
+DB_HOST=localhost
 DB_PORT=5432
 DB_NAME=bd_donaciones_voluntariado
+DB_PUBLISHED_PORT=5432
 
 # Seguridad
-JWT_SECRET=cambia_por_un_secreto_largo_y_aleatorio
+JWT_SECRET=un_secreto_aleatorio_de_al_menos_32_bytes
 
-# Correo (API de Brevo; el remitente debe estar verificado en Brevo)
-BREVO_API_KEY=tu_api_key_de_brevo
-EMAIL_USER=tu_correo_remitente@ejemplo.com
+# Correo opcional (Brevo; sin configurar, no se envía correo externo)
+BREVO_API_KEY=
+EMAIL_USER=
 EMAIL_FROM_NAME=Donaciones y Voluntarios
 
 # Frontend permitido por CORS
 FRONTEND_URL=http://localhost:5173
 ```
 
-> Si `DB_HOST=db` fuera de Docker, `backend/src/config/database.ts` lo traduce automáticamente a `localhost`.
+El ZIP entregado incluye un `.env` con secretos aleatorios para desarrollo local. No uses esos valores en producción: genera secretos propios y configura credenciales reales de Brevo si necesitas correo externo. Si `DB_HOST=db` se usa fuera de Docker, `backend/src/config/database.ts` lo traduce automáticamente a `localhost`.
 
 #### `frontend/.env` (opcional en desarrollo local)
 
@@ -764,7 +750,7 @@ VITE_API_URL=http://localhost:4000/api
 ## 15. Usuarios de prueba
 
 > [!NOTE]
-> Cargados por `database/02_inserts.sql` (17 usuarios en total). Todas las cuentas de prueba comparten la contraseña **`Passw123`**.
+> Cargados por `database/inserts.sql` (17 usuarios en total). Todas las cuentas de prueba comparten la contraseña **`Passw123`**.
 
 | ID | Rol / Perfil                | Correo                         | Contraseña | Estado cuenta / subtipo |
 | -- | --------------------------- | ------------------------------ | ---------- | ----------------------- |
@@ -814,12 +800,8 @@ docker compose up -d --build
 docker compose down
 docker compose down -v   # ⚠️ borra volúmenes y datos
 
-# Consola psql
-docker exec -it postgres-db-donaciones_y_voluntariado psql -U admin -d bd_donaciones_voluntariado
-
-# Aplicar una migración manual a un volumen existente
-Get-Content database\15_sprint6_notificaciones_bajas_reportes.sql |
-  docker exec -i postgres-db-donaciones_y_voluntariado psql -U admin -d bd_donaciones_voluntariado
+# Consola psql (credenciales del .env)
+docker exec -it postgres-db-donaciones_y_voluntariado psql -U donaciones_app -d bd_donaciones_voluntariado
 ```
 
 ### 16.3 SonarQube
@@ -836,7 +818,7 @@ Get-Content database\15_sprint6_notificaciones_bajas_reportes.sql |
 2. **No ejecutar SQL fuera de `repositories/`** (o del módulo dedicado en `seguimiento/`).
 3. **Usar `AppError` y `{ error }`** para respuestas de error; usar transacciones en escrituras multi-tabla.
 4. **Respetar los tokens de diseño** en `frontend/src/index.css` y verificar claro/oscuro y vista móvil.
-5. **Toda migración de BD** debe ir numerada (`database/NN_descripcion.sql`) e idealmente ser idempotente (`IF NOT EXISTS`, `ON CONFLICT`).
+5. **Cambios de BD**: mantener únicamente `database/schemas.sql` e `database/inserts.sql` en el proyecto distribuible; integrar el DDL y los datos en el archivo correspondiente y documentar las actualizaciones de instalaciones existentes.
 6. **Antes de cada PR**: correr `npx tsc --noEmit` y `npm run build` en `backend/` y `frontend/`, y verificar `git status` para no commitear `.env`, `uploads/` ni `storage/`.
 
 ---
@@ -884,7 +866,7 @@ Get-Content database\15_sprint6_notificaciones_bajas_reportes.sql |
 | **Subtipos**              | Tablas `administrador`, `beneficiario`, `donante`, `voluntario` vinculadas 1:1 con `usuario`  |
 | **Inventario central**    | Existencias generadas automáticamente por trigger al aceptar recepciones de bienes            |
 | **Token semántico**       | Variable CSS de tema (`surface`, `text-muted`, etc.) que se adapta a modo claro y oscuro      |
-| **Seed**                  | Datos iniciales de prueba cargados por `02_inserts.sql` y `04_inserts_gestion_voluntarios.sql`|
+| **Seed**                  | Datos iniciales y de prueba cargados por `database/inserts.sql` |
 
 ---
 
