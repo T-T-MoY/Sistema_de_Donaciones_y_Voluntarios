@@ -102,15 +102,22 @@ const construirRolData = (
       ? 'Verificado'
       : (actual?.estado_beneficiario ?? 'Pendiente');
 
-    const v = validarDatosBeneficiario({
-      tipo_beneficiario: data.tipo_beneficiario || undefined,
-      documento: data.documento || undefined,
-      direccion: data.direccion || undefined,
-      necesidad: data.necesidad || undefined,
-      descripcion: data.descripcion || undefined,
-      estado_beneficiario: data.estado_beneficiario || undefined,
-    });
-    if (!v.valido) throw new AppError(v.error!, 400);
+    const datosBeneficiarioEnviados = [
+      'tipo_beneficiario', 'documento', 'ci_nit', 'direccion',
+      'calle', 'zona', 'ciudad', 'necesidad', 'descripcion',
+    ].some((campo) => body[campo] !== undefined);
+
+    if (!actual || datosBeneficiarioEnviados) {
+      const v = validarDatosBeneficiario({
+        tipo_beneficiario: data.tipo_beneficiario || undefined,
+        documento: data.documento || undefined,
+        direccion: data.direccion || undefined,
+        necesidad: data.necesidad || undefined,
+        descripcion: data.descripcion || undefined,
+        estado_beneficiario: data.estado_beneficiario || undefined,
+      });
+      if (!v.valido) throw new AppError(v.error!, 400);
+    }
     return data;
   }
 
@@ -122,22 +129,31 @@ const construirRolData = (
     data.ubi_longitud = valorDefinido(body.ubi_longitud)
       ? Number(body.ubi_longitud)
       : (actual?.ubi_longitud ?? null);
-    const v = validarDatosDonante({
-      direccion: data.direccion,
-      ubi_latitud: data.ubi_latitud,
-      ubi_longitud: data.ubi_longitud,
-    });
-    if (!v.valido) throw new AppError(v.error!, 400);
+    const datosDonanteEnviados = [
+      'direccion', 'calle', 'zona', 'ciudad', 'ubi_latitud', 'ubi_longitud',
+    ].some((campo) => body[campo] !== undefined);
+
+    if (!actual || datosDonanteEnviados) {
+      const v = validarDatosDonante({
+        direccion: data.direccion,
+        ubi_latitud: data.ubi_latitud,
+        ubi_longitud: data.ubi_longitud,
+      });
+      if (!v.valido) throw new AppError(v.error!, 400);
+    }
     return data;
   }
 
   // Voluntario / Coordinador
+  const habilidadesEnviadas = body.habilidades !== undefined;
+  const disponibilidadEnviada = body.disponibilidad !== undefined;
+
   data.direccion = direccion;
-  data.habilidades = body.habilidades !== undefined
+  data.habilidades = habilidadesEnviadas
     ? normalizarHabilidades(body.habilidades)
     : (actual?.habilidades || []);
-  data.disponibilidad = valorDefinido(body.disponibilidad)
-    ? String(body.disponibilidad).trim()
+  data.disponibilidad = disponibilidadEnviada
+    ? (String(body.disponibilidad ?? '').trim() || null)
     : (actual?.disponibilidad ?? null);
   data.es_coordinador = rol === 'Coordinador'
     ? true
@@ -149,11 +165,29 @@ const construirRolData = (
   data.estado_voluntario = rol === 'Coordinador' || permitirCamposAdmin
     ? 'Aprobado'
     : (actual?.estado_voluntario ?? 'Pendiente');
-  const v = validarDatosVoluntario({
-    habilidades: data.habilidades || [],
-    disponibilidad: data.disponibilidad || undefined,
-  });
-  if (!v.valido) throw new AppError(v.error!, 400);
+
+  if (!actual) {
+    const v = validarDatosVoluntario({
+      habilidades: data.habilidades || [],
+      disponibilidad: data.disponibilidad || undefined,
+    });
+    if (!v.valido) throw new AppError(v.error!, 400);
+  } else {
+    if (habilidadesEnviadas) {
+      const v = validarDatosVoluntario({
+        habilidades: data.habilidades || [],
+        disponibilidad: data.disponibilidad || 'No especificada',
+      });
+      if (!v.valido) throw new AppError(v.error!, 400);
+    }
+    if (disponibilidadEnviada) {
+      const v = validarDatosVoluntario({
+        habilidades: data.habilidades && data.habilidades.length > 0 ? data.habilidades : ['General'],
+        disponibilidad: data.disponibilidad || undefined,
+      });
+      if (!v.valido) throw new AppError(v.error!, 400);
+    }
+  }
   return data;
 };
 
@@ -226,13 +260,26 @@ export const usuarioService = {
     const usuarioActual = await usuarioRepository.obtenerPorId(id_usuario);
     if (!usuarioActual) throw new AppError('Usuario no encontrado', 404);
 
-    const { nombre, paterno, materno, correo, telefono, passwordActual, passwordNueva } = body;
+    const { passwordActual, passwordNueva } = body;
+    const nombre = body.nombre !== undefined ? String(body.nombre).trim() : usuarioActual.nombre;
+    const paterno = body.paterno !== undefined ? String(body.paterno).trim() : usuarioActual.paterno;
+    const materno = body.materno !== undefined
+      ? (String(body.materno).trim() || null)
+      : (usuarioActual.materno || null);
+    const correo = body.correo !== undefined ? String(body.correo).trim() : usuarioActual.correo;
+    const telefono = body.telefono !== undefined ? String(body.telefono ?? '').trim() : (usuarioActual.telefono || '');
 
-    const v = validarDatosUsuario({
-      nombre, paterno, materno, correo, telefono,
-      calle: body.calle, zona: body.zona, ciudad: body.ciudad,
-    });
-    if (!v.valido) throw new AppError(v.error!, 400);
+    const datosPersonalesEnviados = [
+      'nombre', 'paterno', 'materno', 'correo', 'telefono',
+    ].some((campo) => body[campo] !== undefined);
+
+    if (datosPersonalesEnviados) {
+      const v = validarDatosUsuario({
+        nombre, paterno, materno: materno ?? undefined, correo, telefono,
+        calle: body.calle, zona: body.zona, ciudad: body.ciudad,
+      });
+      if (!v.valido) throw new AppError(v.error!, 400);
+    }
 
     let hashNueva: string | undefined;
 
