@@ -37,7 +37,9 @@ import SolicitudesPage from './pages/voluntarios/SolicitudesPage';
 import SeguimientoPage from './pages/voluntarios/SeguimientoPage';
 import DisponibilidadEquipoPage from './pages/voluntarios/DisponibilidadEquipoPage';
 import AsistenciaPage from './pages/voluntarios/AsistenciaPage';
+import GestionVoluntariosPage from './pages/voluntarios/GestionVoluntariosPage';
 import MiDisponibilidadPage from './pages/voluntarios/MiDisponibilidadPage';
+import RecojosDisponiblesPage from './pages/voluntarios/RecojosDisponiblesPage';
 import ReportesNotificacionesPage from './pages/ReportesNotificacionesPage';
 import CampanaNotificacionPage from './pages/sprint6/CampanaNotificacionPage';
 
@@ -90,13 +92,23 @@ function App() {
                 <Route path="seguimiento" element={<SeguimientoPage />} />
               </Route>
 
+              {/* Coordinador y Administrador */}
+              <Route element={<RutasPorRol roles={['Administrador', 'Admin', 'Coordinador']} />}>
+                <Route path="asistencia" element={<AsistenciaPage />} />
+                <Route path="gestion" element={<GestionVoluntariosPage />} />
+              </Route>
+
               {/* Coordinador */}
               <Route element={<RutasPorRol roles={['Coordinador']} />}>
                 <Route
                   path="disponibilidad-equipo"
                   element={<DisponibilidadEquipoPage />}
                 />
-                <Route path="asistencia" element={<AsistenciaPage />} />
+              </Route>
+
+              {/* Voluntario: aceptación y seguimiento de recojos */}
+              <Route element={<RutasPorRol roles={['Voluntario']} />}>
+                <Route path="recojos" element={<RecojosDisponiblesPage />} />
               </Route>
 
               {/* Voluntario / Coordinador (Sección 5) */}

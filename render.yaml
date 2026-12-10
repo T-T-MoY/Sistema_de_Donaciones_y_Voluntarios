@@ -30,10 +30,12 @@ services:
         sync: false          # Pega el connection string de Neon en el panel
       - key: JWT_SECRET
         sync: false          # Genera uno seguro: openssl rand -hex 64
+      - key: BREVO_API_KEY
+        sync: false          # Clave de API de Brevo para envío de correos
       - key: EMAIL_USER
-        sync: false
-      - key: EMAIL_PASS
-        sync: false
+        sync: false          # Dirección remitente verificada en Brevo
+      - key: EMAIL_FROM_NAME
+        sync: false          # Nombre visible del remitente (opcional)
       - key: FRONTEND_URL
         sync: false          # URL de Vercel: https://tu-app.vercel.app
 

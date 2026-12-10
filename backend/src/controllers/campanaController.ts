@@ -73,12 +73,18 @@ export const campanaController = {
   },
 
   async listarActividadesPublicas(req: Request, res: Response) {
-    const { id_campana, tipo, q } = req.query;
+    const { id_campana, tipo, q, sin_asociacion } = req.query;
+    const filtrarSinAsociacion =
+      sin_asociacion !== undefined
+        ? sin_asociacion === 'true' || sin_asociacion === '1'
+        : !id_campana; // Por defecto true para landing principal: solo actividades independientes sin campaña ni solicitud de ayuda
+
     const actividades = await campanaService.listarActividades({
       id_campana: id_campana ? Number(id_campana) : undefined,
       tipo: tipo as string,
       estado: 'Planificada',
       q: q as string,
+      sin_asociacion: filtrarSinAsociacion,
     });
     res.json(actividades);
   },
@@ -115,6 +121,23 @@ export const campanaController = {
   },
 
   // --- Fotografías de actividades ---
+  async listarFotosActividadPublicas(req: Request, res: Response) {
+    const id = Number(req.params.id);
+    res.json(await campanaService.listarFotosActividadPublicas(id));
+  },
+
+  async verFotoActividadPublica(req: Request, res: Response) {
+    const id = Number(req.params.id);
+    const fotoId = Number(req.params.fotoId);
+    const foto = await campanaService.obtenerFotoActividadPublica(id, fotoId);
+    res.type(foto.mime_type);
+    res.setHeader('Content-Disposition', `inline; filename="${encodeURIComponent(foto.nombre_original)}"`);
+    res.setHeader('Cache-Control', 'public, max-age=300');
+    res.sendFile(foto.ruta, (err) => {
+      if (err && !res.headersSent) res.status(404).json({ error: 'Archivo de fotografía no encontrado.' });
+    });
+  },
+
   async listarFotosActividad(req: Request, res: Response) {
     const id = Number(req.params.id);
     res.json(await campanaService.listarFotosActividad(id));
@@ -194,6 +217,11 @@ export const campanaController = {
     res.json(voluntarios);
   },
 
+  async listarResumenVoluntarios(_req: Request, res: Response) {
+    const resumen = await campanaService.listarResumenVoluntarios();
+    res.json(resumen);
+  },
+
   async misActividades(req: Request, res: Response) {
     const idUsuario = (req as any).usuario.id_usuario;
     const participaciones = await campanaService.listarMisActividades(idUsuario);
@@ -202,7 +230,7 @@ export const campanaController = {
 
   async registrarAsistencia(req: Request, res: Response) {
     const idParticipacion = Number(req.params.idParticipacion);
-    const marcadoPorId = (req as any).usuario.id_usuario;
+    const marcadoPorId = (req as any).usuario?.id_usuario ?? (req as any).usuario?.id ?? null;
     const participacion = await campanaService.registrarAsistencia(idParticipacion, req.body, marcadoPorId);
     res.json({
       mensaje: 'Asistencia registrada exitosamente. Estado de voluntario actualizado.',
@@ -211,16 +239,13 @@ export const campanaController = {
   },
 
   async blockarVoluntario(req: Request, res: Response) {
-    const { idUsuario, motivo, tipo } = req.body;
-    const administradorId = (req as any).usuario.id_usuario;
+    const idUsuario = Number(req.params.idUsuario || req.body?.idUsuario);
+    const motivo = String(req.body?.motivo || '').trim();
+    const tipo = req.body?.tipo === 'AUTOMATICO' ? 'AUTOMATICO' : 'MANUAL';
+    const administradorId = (req as any).usuario?.id_usuario ?? (req as any).usuario?.id ?? 0;
 
-    if (!idUsuario || !motivo) {
-      res.status(400).json({ error: 'ID de voluntario y motivo son obligatorios' });
-      return;
-    }
-
-    if (tipo !== 'MANUAL' && tipo !== 'AUTOMATICO') {
-      res.status(400).json({ error: 'Tipo de bloqueo debe ser MANUAL o AUTOMATICO' });
+    if (!Number.isInteger(idUsuario) || idUsuario <= 0 || !motivo) {
+      res.status(400).json({ error: 'ID de voluntario válido y motivo son obligatorios' });
       return;
     }
 
@@ -229,15 +254,28 @@ export const campanaController = {
   },
 
   async desbloquearVoluntario(req: Request, res: Response) {
-    const { idUsuario, motivo } = req.body;
-    const administradorId = (req as any).usuario.id_usuario;
+    const idUsuario = Number(req.params.idUsuario || req.body?.idUsuario);
+    const motivo = String(req.body?.motivo || '').trim() || 'Desbloqueado por administración';
+    const administradorId = (req as any).usuario?.id_usuario ?? (req as any).usuario?.id ?? 0;
 
-    if (!idUsuario || !motivo) {
-      res.status(400).json({ error: 'ID de voluntario y motivo son obligatorios' });
+    if (!Number.isInteger(idUsuario) || idUsuario <= 0) {
+      res.status(400).json({ error: 'ID de voluntario válido es obligatorio' });
       return;
     }
 
     await campanaService.desbloquearVoluntario(idUsuario, motivo, administradorId);
     res.json({ mensaje: 'Voluntario desbloqueado exitosamente' });
+  },
+
+  async obtenerReporteCampana(req: Request, res: Response) {
+    const id = Number(req.params.id);
+    const reporte = await campanaService.obtenerReporteCampana(id);
+    res.json(reporte);
+  },
+
+  async obtenerReporteActividad(req: Request, res: Response) {
+    const id = Number(req.params.id);
+    const reporte = await campanaService.obtenerReporteActividad(id);
+    res.json(reporte);
   },
 };

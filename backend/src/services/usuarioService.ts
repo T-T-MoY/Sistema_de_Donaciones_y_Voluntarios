@@ -10,6 +10,7 @@ import { enviarCorreo } from '../config/mailer';
 
 import { usuarioRepository, normalizarRol } from '../repositories/usuarioRepository';
 import { AppError } from '../utils/AppError';
+import { notificacionService } from './notificacionService';
 import {
   validarDatosUsuario,
   esContraseñaSegura,
@@ -102,15 +103,22 @@ const construirRolData = (
       ? 'Verificado'
       : (actual?.estado_beneficiario ?? 'Pendiente');
 
-    const v = validarDatosBeneficiario({
-      tipo_beneficiario: data.tipo_beneficiario || undefined,
-      documento: data.documento || undefined,
-      direccion: data.direccion || undefined,
-      necesidad: data.necesidad || undefined,
-      descripcion: data.descripcion || undefined,
-      estado_beneficiario: data.estado_beneficiario || undefined,
-    });
-    if (!v.valido) throw new AppError(v.error!, 400);
+    const datosBeneficiarioEnviados = [
+      'tipo_beneficiario', 'documento', 'ci_nit', 'direccion',
+      'calle', 'zona', 'ciudad', 'necesidad', 'descripcion',
+    ].some((campo) => body[campo] !== undefined);
+
+    if (!actual || datosBeneficiarioEnviados) {
+      const v = validarDatosBeneficiario({
+        tipo_beneficiario: data.tipo_beneficiario || undefined,
+        documento: data.documento || undefined,
+        direccion: data.direccion || undefined,
+        necesidad: data.necesidad || undefined,
+        descripcion: data.descripcion || undefined,
+        estado_beneficiario: data.estado_beneficiario || undefined,
+      });
+      if (!v.valido) throw new AppError(v.error!, 400);
+    }
     return data;
   }
 
@@ -122,22 +130,31 @@ const construirRolData = (
     data.ubi_longitud = valorDefinido(body.ubi_longitud)
       ? Number(body.ubi_longitud)
       : (actual?.ubi_longitud ?? null);
-    const v = validarDatosDonante({
-      direccion: data.direccion,
-      ubi_latitud: data.ubi_latitud,
-      ubi_longitud: data.ubi_longitud,
-    });
-    if (!v.valido) throw new AppError(v.error!, 400);
+    const datosDonanteEnviados = [
+      'direccion', 'calle', 'zona', 'ciudad', 'ubi_latitud', 'ubi_longitud',
+    ].some((campo) => body[campo] !== undefined);
+
+    if (!actual || datosDonanteEnviados) {
+      const v = validarDatosDonante({
+        direccion: data.direccion,
+        ubi_latitud: data.ubi_latitud,
+        ubi_longitud: data.ubi_longitud,
+      });
+      if (!v.valido) throw new AppError(v.error!, 400);
+    }
     return data;
   }
 
   // Voluntario / Coordinador
+  const habilidadesEnviadas = body.habilidades !== undefined;
+  const disponibilidadEnviada = body.disponibilidad !== undefined;
+
   data.direccion = direccion;
-  data.habilidades = body.habilidades !== undefined
+  data.habilidades = habilidadesEnviadas
     ? normalizarHabilidades(body.habilidades)
     : (actual?.habilidades || []);
-  data.disponibilidad = valorDefinido(body.disponibilidad)
-    ? String(body.disponibilidad).trim()
+  data.disponibilidad = disponibilidadEnviada
+    ? (String(body.disponibilidad ?? '').trim() || null)
     : (actual?.disponibilidad ?? null);
   data.es_coordinador = rol === 'Coordinador'
     ? true
@@ -149,11 +166,29 @@ const construirRolData = (
   data.estado_voluntario = rol === 'Coordinador' || permitirCamposAdmin
     ? 'Aprobado'
     : (actual?.estado_voluntario ?? 'Pendiente');
-  const v = validarDatosVoluntario({
-    habilidades: data.habilidades || [],
-    disponibilidad: data.disponibilidad || undefined,
-  });
-  if (!v.valido) throw new AppError(v.error!, 400);
+
+  if (!actual) {
+    const v = validarDatosVoluntario({
+      habilidades: data.habilidades || [],
+      disponibilidad: data.disponibilidad || undefined,
+    });
+    if (!v.valido) throw new AppError(v.error!, 400);
+  } else {
+    if (habilidadesEnviadas) {
+      const v = validarDatosVoluntario({
+        habilidades: data.habilidades || [],
+        disponibilidad: data.disponibilidad || 'No especificada',
+      });
+      if (!v.valido) throw new AppError(v.error!, 400);
+    }
+    if (disponibilidadEnviada) {
+      const v = validarDatosVoluntario({
+        habilidades: data.habilidades && data.habilidades.length > 0 ? data.habilidades : ['General'],
+        disponibilidad: data.disponibilidad || undefined,
+      });
+      if (!v.valido) throw new AppError(v.error!, 400);
+    }
+  }
   return data;
 };
 
@@ -226,13 +261,26 @@ export const usuarioService = {
     const usuarioActual = await usuarioRepository.obtenerPorId(id_usuario);
     if (!usuarioActual) throw new AppError('Usuario no encontrado', 404);
 
-    const { nombre, paterno, materno, correo, telefono, passwordActual, passwordNueva } = body;
+    const { passwordActual, passwordNueva } = body;
+    const nombre = body.nombre !== undefined ? String(body.nombre).trim() : usuarioActual.nombre;
+    const paterno = body.paterno !== undefined ? String(body.paterno).trim() : usuarioActual.paterno;
+    const materno = body.materno !== undefined
+      ? (String(body.materno).trim() || null)
+      : (usuarioActual.materno || null);
+    const correo = body.correo !== undefined ? String(body.correo).trim() : usuarioActual.correo;
+    const telefono = body.telefono !== undefined ? String(body.telefono ?? '').trim() : (usuarioActual.telefono || '');
 
-    const v = validarDatosUsuario({
-      nombre, paterno, materno, correo, telefono,
-      calle: body.calle, zona: body.zona, ciudad: body.ciudad,
-    });
-    if (!v.valido) throw new AppError(v.error!, 400);
+    const datosPersonalesEnviados = [
+      'nombre', 'paterno', 'materno', 'correo', 'telefono',
+    ].some((campo) => body[campo] !== undefined);
+
+    if (datosPersonalesEnviados) {
+      const v = validarDatosUsuario({
+        nombre, paterno, materno: materno ?? undefined, correo, telefono,
+        calle: body.calle, zona: body.zona, ciudad: body.ciudad,
+      });
+      if (!v.valido) throw new AppError(v.error!, 400);
+    }
 
     let hashNueva: string | undefined;
 
@@ -505,12 +553,27 @@ export const usuarioService = {
     }
     const usuario = await usuarioRepository.obtenerPorId(id_voluntario);
     if (!usuario) throw new AppError('Solicitud de voluntariado no encontrada.', 404);
-    return await usuarioRepository.revisarSolicitudVoluntario(
+    const resultado = await usuarioRepository.revisarSolicitudVoluntario(
       id_voluntario,
       estadoFinal,
       revisorId,
       motivoRechazo
     );
+    void notificacionService.notificarUsuarios({
+      destinatarios: [Number(id_voluntario)],
+      tipo: estadoFinal === 'Aprobado' ? 'VOLUNTARIADO_ACEPTADO' : 'VOLUNTARIADO_RECHAZADO',
+      titulo:
+        estadoFinal === 'Aprobado'
+          ? 'Tu solicitud de voluntariado fue aceptada'
+          : 'Tu solicitud de voluntariado fue rechazada',
+      mensaje:
+        estadoFinal === 'Aprobado'
+          ? '¡Felicidades! Ya eres voluntario aprobado y puedes inscribirte a actividades.'
+          : `Tu solicitud de voluntariado fue rechazada.${motivoRechazo ? ` Motivo: ${motivoRechazo}` : ''}`,
+      entidad: 'voluntario',
+      idEntidad: Number(id_voluntario),
+    });
+    return resultado;
   },
 
   async revisarSolicitudVoluntarioAdmin(
@@ -543,6 +606,20 @@ export const usuarioService = {
       motivo
     );
     if (!resultado) throw new AppError('Solicitud de voluntariado no encontrada', 404);
+    void notificacionService.notificarUsuarios({
+      destinatarios: [Number(id_voluntario)],
+      tipo: estadoFinal === 'Aprobado' ? 'VOLUNTARIADO_ACEPTADO' : 'VOLUNTARIADO_RECHAZADO',
+      titulo:
+        estadoFinal === 'Aprobado'
+          ? 'Tu solicitud de voluntariado fue aceptada'
+          : 'Tu solicitud de voluntariado fue rechazada',
+      mensaje:
+        estadoFinal === 'Aprobado'
+          ? '¡Felicidades! Ya eres voluntario aprobado y puedes inscribirte a actividades.'
+          : `Tu solicitud de voluntariado fue rechazada.${motivo ? ` Motivo: ${motivo}` : ''}`,
+      entidad: 'voluntario',
+      idEntidad: Number(id_voluntario),
+    });
     return resultado;
   },
 
@@ -597,6 +674,21 @@ export const usuarioService = {
         console.warn('[Beneficiarios] No se pudo enviar el correo de revisión:', error);
       }
     }
+    void notificacionService.notificarUsuarios({
+      destinatarios: [Number(id_beneficiario)],
+      tipo: `BENEFICIARIO_${estadoFinal.toUpperCase()}`,
+      titulo:
+        estadoFinal === 'Verificado'
+          ? 'Tu ficha de beneficiario fue verificada'
+          : estadoFinal === 'Rechazado'
+            ? 'Tu solicitud de beneficiario fue rechazada'
+            : 'Tu ficha de beneficiario requiere corrección',
+      mensaje: motivoRechazo?.trim()
+        ? `Motivo: ${motivoRechazo.trim()}`
+        : 'Puedes consultar el detalle en la sección Beneficios y Ayuda.',
+      entidad: 'beneficiario',
+      idEntidad: Number(id_beneficiario),
+    });
     return resultado;
   },
 
@@ -615,6 +707,16 @@ export const usuarioService = {
     if (!solicitud) {
       throw new AppError(usuario.estado_voluntario === 'Pendiente' ? 'Tu solicitud de voluntariado ya está pendiente.' : 'Ya tienes el rol Voluntario aprobado.', 400);
     }
+    void notificacionService.notificarRoles(
+      { admins: true, coordinadores: true, excluirUsuarioId: id_usuario },
+      {
+        tipo: 'SOLICITUD_VOLUNTARIO_PENDIENTE',
+        titulo: 'Nueva solicitud de voluntariado',
+        mensaje: `${usuario.nombre} ${usuario.apellido} solicitó ser voluntario. Pendiente de revisión.`,
+        entidad: 'voluntario',
+        idEntidad: id_usuario,
+      }
+    );
     return solicitud;
   },
 
@@ -644,6 +746,16 @@ export const usuarioService = {
       descripcion: descripcion ? String(descripcion).trim() : null,
     }, archivos);
     if (!solicitud) throw new AppError(usuario.estado_beneficiario === 'Pendiente' ? 'Tu solicitud de beneficiario ya está pendiente.' : 'Ya tienes el rol Beneficiario verificado.', 400);
+    void notificacionService.notificarRoles(
+      { admins: true, excluirUsuarioId: id_usuario },
+      {
+        tipo: 'SOLICITUD_BENEFICIARIO_PENDIENTE',
+        titulo: 'Nueva solicitud de beneficiario',
+        mensaje: `${usuario.nombre} ${usuario.apellido} envió su ficha de beneficiario para verificación.`,
+        entidad: 'beneficiario',
+        idEntidad: id_usuario,
+      }
+    );
     return solicitud;
   },
 

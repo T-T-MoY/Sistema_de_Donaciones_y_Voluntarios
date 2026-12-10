@@ -3,7 +3,7 @@ import { pool } from '../config/database';
 /**
  * Sincroniza todas las secuencias de PostgreSQL con los valores máximos actuales
  * de las tablas. Evita errores de clave duplicada (código 23505) producidos por
- * inserciones manuales con IDs explícitos en scripts de semilla (02_inserts.sql).
+ * inserciones manuales con IDs explícitos en el archivo consolidado de seeds.
  */
 export const sincronizarSecuencias = async (): Promise<void> => {
   try {

@@ -18,7 +18,10 @@ import {
 } from '../validators/donacionValidator';
 import { campanasIntegracion, solicitudesIntegracion } from './donacionIntegraciones';
 import { campanaRepository } from '../repositories/campanaRepository';
+import { disponibilidadRepository } from '../repositories/disponibilidadRepository';
 import { donacionNotificador } from './donacionNotificador';
+import { notificacionService } from './notificacionService';
+import { pool } from '../config/database';
 import {
   ESTADOS_RECOJO,
   FINANCIADO_POR,
@@ -192,6 +195,48 @@ export const donacionService = {
       });
       guardadas.push({ ...row, url: `/api/donaciones/${donacion.id_donacion}/fotos/${row.id_foto}` });
     }
+
+    // Sincronizar las fotos reales de la donación con sus actividades de recolección vinculadas
+    try {
+      const { rows: actsVinculadas } = await pool.query(
+        `SELECT id_actividad FROM actividad WHERE id_donacion = $1 AND estado <> 'Cancelada'`,
+        [donacion.id_donacion]
+      );
+      if (actsVinculadas.length > 0) {
+        const baseAct = path.resolve(process.cwd(), 'storage', 'actividades');
+        await fs.mkdir(baseAct, { recursive: true });
+
+        for (const actRow of actsVinculadas) {
+          const idAct = Number(actRow.id_actividad);
+          const { rows: placeholders } = await pool.query(
+            `SELECT id_foto, clave_almacenamiento FROM actividad_foto
+             WHERE id_actividad = $1 AND nombre_original = 'recojo-domicilio-predeterminada.png'`,
+            [idAct]
+          );
+          for (const ph of placeholders) {
+            await campanaRepository.eliminarFotoActividad(idAct, Number(ph.id_foto));
+            await fs.unlink(path.join(baseAct, ph.clave_almacenamiento)).catch(() => undefined);
+          }
+
+          for (const file of files) {
+            const ext = file.mimetype === 'image/jpeg' ? '.jpg' : file.mimetype === 'image/png' ? '.png' : '.webp';
+            const claveAct = `${crypto.randomUUID()}${ext}`;
+            await fs.writeFile(path.join(baseAct, claveAct), file.buffer, { flag: 'wx' });
+            await campanaRepository.insertarFotoActividad({
+              id_actividad: idAct,
+              nombre_original: file.originalname.slice(0, 255),
+              clave_almacenamiento: claveAct,
+              mime_type: file.mimetype,
+              tamanio_bytes: file.size,
+              usuario_id: actor.id_usuario,
+            });
+          }
+        }
+      }
+    } catch (syncErr) {
+      console.warn('⚠️ No se pudieron sincronizar fotos de donación con su actividad:', syncErr);
+    }
+
     return guardadas;
   },
 
@@ -241,6 +286,7 @@ export const donacionService = {
 
   beneficiariosAsignables: () => repo.beneficiariosAsignables(),
   listarRecojosMapa: (actor: ActorDonacion) => repo.listarRecojosMapa(actor),
+  obtenerFondoEconomico: () => repo.obtenerFondoEconomico(),
   listarGastosRecojo: (query: unknown) => {
     const q = cuerpo(query);
     return repo.listarGastosRecojo(
@@ -372,6 +418,17 @@ export const donacionService = {
       usuario_id: creada.portalUserId,
     });
 
+    void notificacionService.notificarRoles(
+      { admins: true },
+      {
+        tipo: 'NUEVA_DONACION_PUBLICA',
+        titulo: `Nueva donación pública ${creada.codigo}`,
+        mensaje: `Se registró un aporte anónimo (${formato(datos.cantidad)} ${datos.moneda_codigo ?? 'BOB'}) por ${metodoRaw}. Pendiente de verificación.`,
+        entidad: 'donacion',
+        idEntidad: creada.id_donacion,
+      }
+    );
+
     return {
       mensaje: '¡Gracias por tu aporte! Quedó registrado y pendiente de verificación por administración.',
       donacion: {
@@ -430,6 +487,7 @@ export const donacionService = {
     const recojoObj = b.recojo && typeof b.recojo === 'object' ? (b.recojo as Cuerpo) : null;
     let voluntarioId: number | null = null;
     if (recojoObj && recojoObj.voluntario_usuario_id) {
+      if (esAdmin) throw new AppError('El administrador no asigna voluntarios a los recojos; cada voluntario acepta una solicitud desde su panel.', 403);
       voluntarioId = validarIdPositivo(recojoObj.voluntario_usuario_id, 'voluntario');
       if (!(await repo.existeVoluntario(voluntarioId))) {
         throw new AppError('El voluntario seleccionado para el recojo no existe.', 400);
@@ -483,19 +541,21 @@ export const donacionService = {
 
       let idRecojo: number | null = null;
       if (datos.recojo) {
-        const esOnline = p.modalidad === 'ONLINE';
-        const recojoFinal = esOnline
+        const esSoloVoluntario = tieneRol(p.actor, 'Voluntario') && !tieneRol(p.actor, 'Administrador');
+        // El transporte, pasajes y estado del recojo solo los define el voluntario que irá a recoger.
+        const recojoFinal = esSoloVoluntario
           ? {
+              ...datos.recojo,
+              voluntario_usuario_id: voluntarioFinal,
+              estado_recojo: 'PENDIENTE' as EstadoRecojo,
+            }
+          : {
               ...datos.recojo,
               voluntario_usuario_id: null,
               estado_recojo: 'PENDIENTE' as EstadoRecojo,
               tipo_transporte: 'TRANSPORTE_PROPIO' as TipoTransporteRecojo,
               costo_transporte_bob: 0,
               financiado_por: 'NINGUNO' as FinanciadoPor,
-            }
-          : {
-              ...datos.recojo,
-              voluntario_usuario_id: voluntarioFinal,
             };
 
         idRecojo = await repo.insertarRecojo(c, id_donacion, recojoFinal);
@@ -503,23 +563,39 @@ export const donacionService = {
         // Integración Sprint 3: toda donación con recojo genera su actividad de
         // recolección, visible y gestionable desde el módulo de actividades.
         // Se crea en la misma transacción para no dejar donaciones sin tarea.
+        const solicitudAyudaIdRaw =
+          !datos.campana_id && p.body.solicitud_ayuda_id
+            ? validarIdPositivo(p.body.solicitud_ayuda_id, 'solicitud de ayuda')
+            : null;
+        if (solicitudAyudaIdRaw && !(await campanaRepository.obtenerSolicitudResumen(solicitudAyudaIdRaw))) {
+          throw new AppError('La solicitud de ayuda indicada no existe.', 404);
+        }
+
         const estadoActividadRecojo =
           recojoFinal.estado_recojo === 'ENTREGADA_ALMACEN'
             ? 'Finalizada'
             : recojoFinal.estado_recojo === 'EN_CAMINO' || recojoFinal.estado_recojo === 'RECOGIDA'
               ? 'En_Curso'
               : 'Planificada';
-        await campanaRepository.crearActividadEnTransaccion(
+        const tipoActividadRecojo = datos.campana_id
+          ? 'CAMPANA'
+          : solicitudAyudaIdRaw
+            ? 'SOLICITUD_AYUDA'
+            : 'INVENTARIO';
+
+        const idActividadCreada = await campanaRepository.crearActividadEnTransaccion(
           c,
           {
             nombre: `Recolección de donación ${codigo}`,
             descripcion: `Recojo a domicilio de la donación ${codigo}: ${recojoFinal.descripcion_carga}`,
-            fecha: fechaHoyBolivia(),
-            hora_inicio: '00:00',
-            hora_fin: '23:59',
+            fecha: recojoFinal.fecha_programada,
+            hora_inicio: recojoFinal.hora_inicio,
+            hora_fin: recojoFinal.hora_fin,
             lugar: recojoFinal.direccion_recojo,
-            max_voluntarios: 1,
-            tipo_actividad: 'INVENTARIO',
+            max_voluntarios: recojoFinal.voluntarios_requeridos,
+            tipo_actividad: tipoActividadRecojo,
+            id_campana: datos.campana_id ?? null,
+            solicitud_ayuda_id: solicitudAyudaIdRaw,
             id_donacion,
             latitud: recojoFinal.latitud,
             longitud: recojoFinal.longitud,
@@ -529,7 +605,42 @@ export const donacionService = {
           p.actor.id_usuario
         );
 
-        if (!esOnline && recojoFinal.financiado_por === 'ASOCIACION' && recojoFinal.costo_transporte_bob > 0) {
+        // Asignar fotografía inicial predeterminada si existe semilla local para que no nazca sin foto
+        try {
+          const fs = await import('fs/promises');
+          const path = await import('path');
+          const dirActs = path.resolve(process.cwd(), 'storage', 'actividades');
+          const candidatas = ['seed-actividad-4.png', 'seed-actividad-1.png', 'seed-actividad-2.png'];
+          let origenFoto: string | null = null;
+          let tamanioFoto = 0;
+          for (const nombreSeed of candidatas) {
+            const rutaSeed = path.join(dirActs, nombreSeed);
+            try {
+              const st = await fs.stat(rutaSeed);
+              if (st.isFile() && st.size > 0) {
+                origenFoto = rutaSeed;
+                tamanioFoto = st.size;
+                break;
+              }
+            } catch {
+              // Probar siguiente candidata
+            }
+          }
+          if (origenFoto) {
+            const claveDestino = `${crypto.randomUUID()}.png`;
+            await fs.copyFile(origenFoto, path.join(dirActs, claveDestino));
+            await c.query(
+              `INSERT INTO actividad_foto
+                 (id_actividad, nombre_original, clave_almacenamiento, mime_type, tamanio_bytes, subido_por_usuario_id)
+               VALUES ($1, $2, $3, 'image/png', $4, $5)`,
+              [idActividadCreada, 'recojo-domicilio-predeterminada.png', claveDestino, tamanioFoto, p.actor.id_usuario]
+            );
+          }
+        } catch (fotoInitErr) {
+          console.warn('⚠️ No se pudo asignar foto inicial a la actividad de recolección:', fotoInitErr);
+        }
+
+        if (esSoloVoluntario && recojoFinal.financiado_por === 'ASOCIACION' && recojoFinal.costo_transporte_bob > 0) {
           const disponibleBob = await repo.saldoEconomicoDisponibleBOB(c);
           if (recojoFinal.costo_transporte_bob > disponibleBob + 0.001) {
             throw new AppError(
@@ -590,16 +701,52 @@ export const donacionService = {
       return { id_donacion, codigo, comprobante };
     });
 
+    const resumenTexto = resumenDe(datos, catalogos);
     if (!datos.es_anonima && p.donanteId !== null) {
       const donante = await repo.obtenerDonante(p.donanteId);
       if (donante) {
         donacionNotificador.registrada({
           codigo: creada.codigo,
-          resumen: resumenDe(datos, catalogos),
+          resumen: resumenTexto,
           numeroComprobante: creada.comprobante.numero_comprobante,
           donanteNombre: `${donante.nombre} ${donante.apellido}`,
           donanteCorreo: donante.correo,
           adminCorreos: await repo.correosAdministradores(),
+        });
+        void notificacionService.notificarUsuarios({
+          destinatarios: [p.donanteId],
+          tipo: 'DONACION_REGISTRADA',
+          titulo: `Donación ${creada.codigo} registrada`,
+          mensaje: `¡Gracias! Tu donación (${resumenTexto}) fue registrada. Comprobante: ${creada.comprobante.numero_comprobante}.`,
+          entidad: 'donacion',
+          idEntidad: creada.id_donacion,
+        });
+      }
+    }
+
+    const autorNombre = datos.es_anonima
+      ? 'Donante Anónimo'
+      : await notificacionService.nombreUsuario(p.donanteId ?? p.actor.id_usuario);
+    void notificacionService.notificarRoles(
+      { admins: true, coordinadores: Boolean(datos.recojo) },
+      {
+        tipo: 'NUEVA_DONACION',
+        titulo: `Nueva donación ${creada.codigo}`,
+        mensaje: `${autorNombre} registró una donación (${resumenTexto}) en modalidad ${p.modalidad}.`,
+        entidad: 'donacion',
+        idEntidad: creada.id_donacion,
+      }
+    );
+    if (datos.recojo) {
+      const volRecojo = datos.recojo.voluntario_usuario_id ?? p.voluntarioId;
+      if (volRecojo) {
+        void notificacionService.notificarUsuarios({
+          destinatarios: [volRecojo],
+          tipo: 'RECOJO_ASIGNADO',
+          titulo: `Recojo asignado: ${creada.codigo}`,
+          mensaje: `Se te asignó recoger una donación (${resumenTexto}) en ${datos.recojo.direccion_recojo}.`,
+          entidad: 'donacion',
+          idEntidad: creada.id_donacion,
         });
       }
     }
@@ -613,8 +760,8 @@ export const donacionService = {
 
   async actualizarRecojo(actor: ActorDonacion, idDonacionRaw: unknown, body: unknown) {
     await asegurarCuentaActiva(actor);
-    if (!tieneRol(actor, 'Administrador') && !tieneRol(actor, 'Voluntario')) {
-      throw new AppError('No tienes permisos para actualizar el estado de recojo.', 403);
+    if (!tieneRol(actor, 'Voluntario') || tieneRol(actor, 'Administrador')) {
+      throw new AppError('El seguimiento del recojo debe realizarlo el voluntario responsable.', 403);
     }
     const idDonacion = validarIdPositivo(idDonacionRaw, 'la donación');
     const b = cuerpo(body);
@@ -622,7 +769,12 @@ export const donacionService = {
     if (!(ESTADOS_RECOJO as readonly string[]).includes(estadoRaw)) {
       throw new AppError('Estado de recojo no válido.', 400);
     }
-    const volId = b.voluntario_usuario_id ? validarIdPositivo(b.voluntario_usuario_id, 'voluntario') : null;
+    let volId = b.voluntario_usuario_id ? validarIdPositivo(b.voluntario_usuario_id, 'voluntario') : null;
+    if (tieneRol(actor, 'Voluntario') && !tieneRol(actor, 'Administrador')) {
+      if (volId && volId !== actor.id_usuario) throw new AppError('Solo puedes aceptar y gestionar tu propio recojo.', 403);
+      volId = actor.id_usuario;
+      if (!(await repo.existeVoluntario(actor.id_usuario))) throw new AppError('Tu cuenta no tiene perfil de voluntario.', 403);
+    }
     if (volId && !(await repo.existeVoluntario(volId))) {
       throw new AppError('El voluntario seleccionado no existe.', 400);
     }
@@ -659,51 +811,155 @@ export const donacionService = {
     }
 
     const recojo = await conTransaccion(async (c) => {
-      const existe = await repo.obtenerRecojoPorDonacion(idDonacion, c);
+      const existe = await repo.obtenerRecojoPorDonacion(idDonacion, c, actor.id_usuario);
       if (!existe) throw new AppError('Esta donación no tiene un recojo asociado.', 404);
-
-      const actualizado = await repo.actualizarRecojoEstado(c, idDonacion, {
-        estado_recojo: estadoRaw as EstadoRecojo,
-        voluntario_usuario_id: volId,
-        tipo_transporte: tipoTransporte,
-        costo_transporte_bob: costoBob,
-        financiado_por: financiadoPor,
-        observaciones: obs,
-      });
-
-      // Refleja el avance del recojo en la actividad de recolección asociada.
-      await campanaRepository.actualizarEstadoActividadPorDonacion(idDonacion, estadoRaw);
-      if (volId !== null) {
-        await campanaRepository.sincronizarVoluntarioRecojo(idDonacion, volId);
+      if (existe.estado_recojo === 'ENTREGADA_ALMACEN') {
+        throw new AppError('Este recojo ya fue completado y entregado en almacén.', 409);
       }
 
-      if (
-        financiadoPor === 'ASOCIACION' &&
-        costoBob !== null &&
-        costoBob > 0 &&
-        !(await repo.existeGastoPorRecojo(c, existe.id_recojo))
-      ) {
-        const disponibleBob = await repo.saldoEconomicoDisponibleBOB(c);
-        if (costoBob > disponibleBob + 0.001) {
+      const esConfirmadoEnActividad = await repo.esVoluntarioConfirmadoEnRecojo(c, idDonacion, actor.id_usuario);
+      const esResponsable = esConfirmadoEnActividad || existe.voluntario_usuario_id === actor.id_usuario;
+
+      if (!esResponsable) {
+        if (existe.voluntario_usuario_id && existe.voluntario_usuario_id !== actor.id_usuario) {
+          // Verificar si todavía hay cupos abiertos para sumarse al equipo
+          const equipo = await repo.contarVoluntariosRecojo(c, idDonacion);
+          if (!equipo || equipo.inscritos >= equipo.requeridos) {
+            throw new AppError('Este recojo ya tiene su equipo de voluntarios completo.', 409);
+          }
+        }
+        if (estadoRaw !== 'PENDIENTE') {
+          throw new AppError('Primero debes estar aceptado en esta actividad de recojo para actualizar su estado.', 403);
+        }
+        const horarios = await disponibilidadRepository.obtenerHorarios(actor.id_usuario);
+        const dias = ['Domingo', 'Lunes', 'Martes', 'Miercoles', 'Jueves', 'Viernes', 'Sabado'];
+        const dia = dias[new Date(`${existe.fecha_programada}T12:00:00Z`).getUTCDay()];
+        const coincide = horarios.some(
+          (h) => h.estado && h.dia_semana === dia && h.hora_inicio < existe.hora_fin && h.hora_fin > existe.hora_inicio
+        );
+        if (!coincide) {
           throw new AppError(
-            `Saldo insuficiente en donaciones económicas (BOB) para cubrir el gasto de recojo. Disponible actual: ${formato(Math.max(0, disponibleBob))} Bs.`,
+            `Tu disponibilidad no coincide con el horario del ${dia} (${existe.hora_inicio} a ${existe.hora_fin}). Actualiza primero tu sección Mi disponibilidad.`,
             409
           );
         }
-        const tarifa = TARIFAS_TRANSPORTE_BOLIVIA.find((t) => t.tipo === tipoTransporte);
-        const descGasto = `Pasaje para recojo de donación ${existe.donacion_codigo ?? `#${idDonacion}`} (${tarifa?.etiqueta ?? tipoTransporte} · ${existe.direccion_recojo})`.slice(0, 300);
-        await repo.insertarGastoRecojo(c, {
-          id_recojo: existe.id_recojo,
-          id_donacion: idDonacion,
-          voluntario_usuario_id: volId ?? existe.voluntario_usuario_id,
-          monto_bob: costoBob,
-          descripcion: descGasto,
-          usuario_id: actor.id_usuario,
-        });
+        const inscrito = await repo.inscribirVoluntarioRecojo(c, idDonacion, actor.id_usuario);
+        if (!inscrito) throw new AppError('No se pudo inscribir al voluntario en la actividad de recojo.', 409);
+      }
+
+      const flujo: Record<string, string[]> = {
+        PENDIENTE: ['PENDIENTE', 'EN_CAMINO'],
+        EN_CAMINO: ['EN_CAMINO', 'RECOGIDA'],
+        RECOGIDA: ['RECOGIDA', 'ENTREGADA_ALMACEN'],
+      };
+      if (!(flujo[existe.estado_recojo] ?? []).includes(estadoRaw)) {
+        throw new AppError('Debes avanzar el recojo paso a paso: En camino → Recogida → Entregada en almacén.', 409);
+      }
+
+      if (estadoRaw === 'EN_CAMINO' && existe.estado_recojo === 'PENDIENTE') {
+        const equipo = await repo.contarVoluntariosRecojo(c, idDonacion);
+        if (equipo && equipo.inscritos < equipo.requeridos) {
+          throw new AppError(
+            `El recojo sigue pendiente: se requieren ${equipo.requeridos} voluntarios y hay ${equipo.inscritos} aceptados.`,
+            409
+          );
+        }
+      }
+
+      const transporteAplicado = tipoTransporte ?? existe.tipo_transporte;
+      const costoAplicado = costoBob ?? existe.costo_transporte_bob;
+      const financiadoAplicado = financiadoPor ?? existe.financiado_por;
+      const gastoRegistrado = await repo.existeGastoPorRecojo(c, existe.id_recojo);
+
+      const actualizado = await repo.actualizarRecojoEstado(c, idDonacion, {
+        estado_recojo: estadoRaw as EstadoRecojo,
+        voluntario_usuario_id: existe.voluntario_usuario_id ?? actor.id_usuario,
+        tipo_transporte: transporteAplicado,
+        costo_transporte_bob: costoAplicado,
+        financiado_por: financiadoAplicado,
+        observaciones: obs,
+      });
+
+      // Sincroniza estado de la actividad y asistencia al llegar a la asociación.
+      await campanaRepository.actualizarEstadoActividadPorDonacion(idDonacion, estadoRaw, c);
+      if (existe.voluntario_usuario_id === null) {
+        await campanaRepository.sincronizarVoluntarioRecojo(idDonacion, actor.id_usuario, c);
+      }
+      if (estadoRaw === 'ENTREGADA_ALMACEN') {
+        await repo.marcarAsistenciaRecojoCompletado(c, idDonacion, actor.id_usuario);
+      }
+
+      // Sincroniza el gasto de pasaje/transporte del voluntario con el fondo BOB
+      const tarifa = TARIFAS_TRANSPORTE_BOLIVIA.find((t) => t.tipo === transporteAplicado);
+      const descGasto = `Pasaje para recojo de donación ${existe.donacion_codigo ?? `#${idDonacion}`} (${tarifa?.etiqueta ?? transporteAplicado} · ${existe.direccion_recojo})`.slice(0, 300);
+
+      if (financiadoAplicado === 'ASOCIACION' && costoAplicado > 0) {
+        const montoPrevio = gastoRegistrado ? await repo.obtenerMontoGastoPorRecojo(c, existe.id_recojo) : 0;
+        const delta = redondear2(costoAplicado - montoPrevio);
+        if (delta > 0) {
+          const disponibleBob = await repo.saldoEconomicoDisponibleBOB(c);
+          if (delta > disponibleBob + 0.001) {
+            throw new AppError(
+              `Saldo insuficiente en donaciones económicas (BOB) para cubrir el pasaje/transporte. Disponible actual: ${formato(Math.max(0, disponibleBob))} Bs.`,
+              409
+            );
+          }
+        }
+        if (gastoRegistrado) {
+          await repo.actualizarGastoRecojo(c, {
+            id_recojo: existe.id_recojo,
+            voluntario_usuario_id: actor.id_usuario,
+            monto_bob: costoAplicado,
+            descripcion: descGasto,
+          });
+        } else {
+          await repo.insertarGastoRecojo(c, {
+            id_recojo: existe.id_recojo,
+            id_donacion: idDonacion,
+            voluntario_usuario_id: actor.id_usuario,
+            monto_bob: costoAplicado,
+            descripcion: descGasto,
+            usuario_id: actor.id_usuario,
+          });
+        }
+      } else if (gastoRegistrado) {
+        await repo.eliminarGastoRecojo(c, existe.id_recojo);
       }
 
       return actualizado;
     });
+
+    if (recojo) {
+      const volAsignado = recojo.voluntario_usuario_id;
+      if (volAsignado) {
+        void notificacionService.notificarUsuarios({
+          destinatarios: [volAsignado],
+          tipo: 'RECOJO_ACTUALIZADO',
+          titulo: `Recojo ${recojo.donacion_codigo}: ${estadoRaw}`,
+          mensaje: `El recojo en ${recojo.direccion_recojo} fue actualizado al estado ${estadoRaw}.`,
+          entidad: 'donacion',
+          idEntidad: idDonacion,
+        });
+      }
+      // Notificar también al donante si la donación tiene un donante identificado
+      try {
+        const { rows: dRows } = await pool.query(
+          `SELECT donante_usuario_id FROM donacion WHERE id_donacion = $1`,
+          [idDonacion]
+        );
+        const donId = dRows[0]?.donante_usuario_id ? Number(dRows[0].donante_usuario_id) : null;
+        if (donId) {
+          void notificacionService.notificarUsuarios({
+            destinatarios: [donId],
+            tipo: 'RECOJO_ESTADO_DONANTE',
+            titulo: `Estado de recojo ${recojo.donacion_codigo}: ${estadoRaw}`,
+            mensaje: `Tu donación programada para recojo en ${recojo.direccion_recojo} pasó a estado ${estadoRaw}.`,
+            entidad: 'donacion',
+            idEntidad: idDonacion,
+          });
+        }
+      } catch { /* best effort */ }
+    }
 
     return { mensaje: 'Datos de recojo actualizados.', recojo };
   },
@@ -779,6 +1035,34 @@ export const donacionService = {
       });
       await repo.actualizarDetalle(c, idDonacion, datos);
 
+      // Si cambió la campaña de la donación, sincronizar su actividad de recolección vinculada
+      if (datos.campana_id !== actual.campana_id) {
+        const { rows: actsDon } = await c.query(
+          `SELECT id_actividad, solicitud_ayuda_id FROM actividad
+           WHERE id_donacion = $1 AND es_recoleccion = TRUE AND estado <> 'Cancelada'`,
+          [idDonacion]
+        );
+        for (const aRow of actsDon) {
+          const idAct = Number(aRow.id_actividad);
+          await c.query(`DELETE FROM actividad_campana WHERE id_actividad = $1`, [idAct]);
+          if (datos.campana_id) {
+            await c.query(
+              `INSERT INTO actividad_campana (id_actividad, id_campana) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
+              [idAct, datos.campana_id]
+            );
+            await c.query(
+              `UPDATE actividad SET tipo_actividad = 'CAMPANA', solicitud_ayuda_id = NULL WHERE id_actividad = $1`,
+              [idAct]
+            );
+          } else if (!aRow.solicitud_ayuda_id) {
+            await c.query(
+              `UPDATE actividad SET tipo_actividad = 'INVENTARIO' WHERE id_actividad = $1`,
+              [idAct]
+            );
+          }
+        }
+      }
+
       await repo.registrarAuditoria(c, {
         donacion_id: idDonacion,
         entidad_tipo: 'DONACION',
@@ -795,11 +1079,20 @@ export const donacionService = {
     if (res.donanteId !== null) {
       const donante = await repo.obtenerDonante(res.donanteId);
       if (donante) {
+        const resMod = resumenDe(res.datos, catalogos);
         donacionNotificador.modificada({
           codigo: res.codigo,
-          resumen: resumenDe(res.datos, catalogos),
+          resumen: resMod,
           donanteNombre: `${donante.nombre} ${donante.apellido}`,
           donanteCorreo: donante.correo,
+        });
+        void notificacionService.notificarUsuarios({
+          destinatarios: [res.donanteId],
+          tipo: 'DONACION_MODIFICADA',
+          titulo: `Donación ${res.codigo} actualizada`,
+          mensaje: `Administración actualizó los detalles de tu donación ${res.codigo} (${resMod}).`,
+          entidad: 'donacion',
+          idEntidad: idDonacion,
         });
       }
     }
@@ -847,6 +1140,14 @@ export const donacionService = {
           motivo,
           donanteNombre: `${donante.nombre} ${donante.apellido}`,
           donanteCorreo: donante.correo,
+        });
+        void notificacionService.notificarUsuarios({
+          destinatarios: [res.donanteId],
+          tipo: 'DONACION_ANULADA',
+          titulo: `Donación ${res.codigo} anulada`,
+          mensaje: `Tu donación ${res.codigo} fue anulada. Motivo: ${motivo}`,
+          entidad: 'donacion',
+          idEntidad: idDonacion,
         });
       }
     }
@@ -919,8 +1220,22 @@ export const donacionService = {
         cantidad_recibida: redondear2(don.cantidad_recibida + aceptada),
         cantidad_disponible: redondear2(don.cantidad_recibida + aceptada - (await repo.sumaAsignadaActiva(c, idDonacion))),
         estado,
+        donanteId: don.donante_usuario_id,
+        codigo: don.codigo,
       };
     });
+
+    if (resultado.donanteId) {
+      void notificacionService.notificarUsuarios({
+        destinatarios: [resultado.donanteId],
+        tipo: 'DONACION_RECEPCION',
+        titulo: `Recepción de donación ${resultado.codigo}: ${resultado.estado}`,
+        mensaje: `Se verificó tu donación ${resultado.codigo} (${aceptada} de ${declarada} aceptados).`,
+        entidad: 'donacion',
+        idEntidad: idDonacion,
+      });
+    }
+
     return { mensaje: resultado.estado === 'RECHAZADA' ? 'Recepción rechazada; no se agregó saldo.' : 'Recepción registrada y verificada.', ...resultado };
   },
 
@@ -961,6 +1276,19 @@ export const donacionService = {
         throw new AppError(`La cantidad excede el saldo disponible (${formato(saldo)}). Actualiza la lista e inténtalo de nuevo.`, 409);
       }
 
+      if (don.tipo_donacion === 'ECONOMICO') {
+        const moneda = await repo.obtenerMonedaEconomica(c, idDonacion);
+        if (moneda === 'BOB') {
+          const fondoDisponibleBob = await repo.saldoEconomicoDisponibleBOB(c);
+          if (Math.round(datos.cantidad * 100) > Math.round(Math.max(0, fondoDisponibleBob) * 100)) {
+            throw new AppError(
+              `El monto excede el saldo real disponible del fondo económico en BOB (${formato(Math.max(0, fondoDisponibleBob))} Bs, ya descontados pasajes y asignaciones previas).`,
+              409
+            );
+          }
+        }
+      }
+
       const idAsignacion = await repo.insertarAsignacion(c, {
         donacion_id: idDonacion,
         beneficiario_usuario_id: datos.beneficiario_usuario_id,
@@ -989,8 +1317,25 @@ export const donacionService = {
           donanteNombre: `${donante.nombre} ${donante.apellido}`, donanteCorreo: donante.correo,
           beneficiarioNombre: `${benef.nombre} ${benef.apellido}`, beneficiarioCorreo: benef.correo,
         });
+        void notificacionService.notificarUsuarios({
+          destinatarios: [res.don.donante_usuario_id],
+          tipo: 'DONACION_ASIGNADA',
+          titulo: `Tu donación ${res.don.codigo} fue asignada`,
+          mensaje: `Se destinaron ${formato(datos.cantidad)} de tu donación ${res.don.codigo} para apoyar a ${benef.nombre} ${benef.apellido}.`,
+          entidad: 'donacion',
+          idEntidad: idDonacion,
+        });
       }
     }
+
+    void notificacionService.notificarUsuarios({
+      destinatarios: [datos.beneficiario_usuario_id],
+      tipo: 'ASIGNACION_BENEFICIARIO',
+      titulo: `Tienes una donación asignada (${res.don.codigo})`,
+      mensaje: `Se reservó una asignación de ${formato(datos.cantidad)} de la donación ${res.don.codigo} para tu apoyo.`,
+      entidad: 'donacion',
+      idEntidad: idDonacion,
+    });
 
     return { mensaje: 'Donación asignada con éxito', asignacion: { id_asignacion: res.idAsignacion }, estado_donacion: res.nuevoEstado, saldo_restante: res.saldoRestante };
   },
@@ -1061,6 +1406,39 @@ export const donacionService = {
       const idEntrega = await conTransaccion(async (c) =>
         repo.registrarEntrega(c, { id_asignacion: idAsignacion, cantidad, lugar_entrega: lugar, observaciones: observaciones || null, usuario_id: actor.id_usuario })
       );
+
+      // Notificar al beneficiario y al donante de la entrega realizada
+      try {
+        const { rows } = await pool.query(
+          `SELECT a.beneficiario_usuario_id, d.donante_usuario_id, d.codigo, d.id_donacion
+           FROM asignacion_donacion a
+           JOIN donacion d ON d.id_donacion = a.donacion_id
+           WHERE a.id_asignacion = $1`,
+          [idAsignacion]
+        );
+        const info = rows[0];
+        if (info) {
+          void notificacionService.notificarUsuarios({
+            destinatarios: [Number(info.beneficiario_usuario_id)],
+            tipo: 'ENTREGA_DONACION',
+            titulo: `Entrega de donación ${info.codigo} registrada`,
+            mensaje: `Se registró la entrega de ${formato(cantidad)} en ${lugar}.`,
+            entidad: 'donacion',
+            idEntidad: Number(info.id_donacion),
+          });
+          if (info.donante_usuario_id) {
+            void notificacionService.notificarUsuarios({
+              destinatarios: [Number(info.donante_usuario_id)],
+              tipo: 'ENTREGA_DONACION_DONANTE',
+              titulo: `Tu donación ${info.codigo} fue entregada`,
+              mensaje: `Se completó una entrega de ${formato(cantidad)} de tu donación ${info.codigo} en ${lugar}.`,
+              entidad: 'donacion',
+              idEntidad: Number(info.id_donacion),
+            });
+          }
+        }
+      } catch { /* best effort */ }
+
       return { mensaje: 'Entrega registrada correctamente.', id_entrega: idEntrega };
     } catch (error) {
       if (error instanceof AppError) throw error;

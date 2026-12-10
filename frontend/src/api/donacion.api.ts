@@ -15,6 +15,7 @@ import type {
   EstadoRecojo,
   EstanteAlmacen,
   FiltrosDonacion,
+  FondoEconomicoResumen,
   GastoRecojoItem,
   Paginado,
   RecojoDetalle,
@@ -118,7 +119,6 @@ export const donacionApi = {
     idDonacion: number,
     payload: {
       estado_recojo: EstadoRecojo;
-      voluntario_usuario_id?: number | null;
       tipo_transporte?: string | null;
       costo_transporte_bob?: number | null;
       financiado_por?: string | null;
@@ -129,6 +129,9 @@ export const donacionApi = {
     
   gastosRecojo: async (filtros?: { desde?: string; hasta?: string }): Promise<GastoRecojoItem[]> =>
     (await api.get('/donaciones/gastos-recojo', { params: filtros ? limpiar(filtros) : {} })).data,
+
+  fondoEconomico: async (): Promise<FondoEconomicoResumen> =>
+    (await api.get('/donaciones/fondo-economico')).data,
 
   beneficiariosAsignables: async (): Promise<BeneficiarioAsignable[]> =>
     (await api.get('/donaciones/beneficiarios-asignables')).data,

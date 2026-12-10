@@ -18,6 +18,7 @@ export const actorDesdeRequest = (req: Request): ActorDonacion => {
   const roles = Array.isArray(u?.roles) ? u.roles.filter((r: unknown): r is RolCanonico => ROLES_CANONICOS.includes(r as RolCanonico)) : [];
   const legacy = u?.rol as RolCanonico | undefined;
   if (!roles.length && legacy && ROLES_CANONICOS.includes(legacy)) roles.push(legacy);
+  if (Boolean(u?.es_coordinador) && !roles.includes('Voluntario')) roles.push('Voluntario');
   // Las cuentas nuevas pueden registrar su primera donación; el rol se crea al confirmar.
   if (!roles.length && u) roles.push('Donante');
   const rol = roles.includes('Administrador') ? 'Administrador' : roles.includes('Voluntario') ? 'Voluntario' : roles.includes('Beneficiario') ? 'Beneficiario' : roles.includes('Donante') ? 'Donante' : undefined;

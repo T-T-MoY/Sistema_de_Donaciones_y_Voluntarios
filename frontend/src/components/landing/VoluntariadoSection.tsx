@@ -3,6 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { campanaApi } from '../../api/campana.api';
 import type { Actividad } from '../../types/campana.types';
 import { useAuth } from '../../context/AuthContext';
+import { FotoActividadBlob } from '../campanas/FotosActividad';
 
 export function VoluntariadoSection() {
   const [actividades, setActividades] = useState<Actividad[]>([]);
@@ -19,7 +20,16 @@ export function VoluntariadoSection() {
   useEffect(() => {
     campanaApi
       .listarActividadesPublicas()
-      .then((data) => setActividades(data))
+      .then((data) => {
+        // Eliminar redundancia: mostrar solo actividades independientes (no asociadas a campañas ni solicitudes de ayuda)
+        const independientes = data.filter(
+          (act) =>
+            (!act.campanas_asociadas || act.campanas_asociadas.length === 0) &&
+            !act.solicitud_ayuda_id &&
+            !act.solicitud_ayuda
+        );
+        setActividades(independientes);
+      })
       .catch((err) => console.error('Error al cargar actividades públicas:', err))
       .finally(() => setCargando(false));
   }, []);
@@ -108,9 +118,26 @@ export function VoluntariadoSection() {
               return (
                 <div
                   key={act.id_actividad}
-                  className="bg-surface-elevated dark:bg-surface-elevated rounded-2xl border border-border dark:border-border p-6 shadow-sm hover:shadow-lg transition-all duration-300 flex flex-col justify-between"
+                  className="bg-surface-elevated dark:bg-surface-elevated rounded-2xl border border-border dark:border-border overflow-hidden shadow-sm hover:shadow-lg transition-all duration-300 flex flex-col justify-between"
                 >
                   <div>
+                    {act.portada_foto_id && (
+                      <div className="relative h-44 w-full overflow-hidden bg-surface-sunken border-b border-border">
+                        <FotoActividadBlob
+                          idActividad={act.id_actividad}
+                          idFoto={act.portada_foto_id}
+                          publica
+                          alt={act.nombre}
+                          className="w-full h-full object-cover"
+                        />
+                        {act.total_fotos && act.total_fotos > 1 && (
+                          <span className="absolute bottom-2.5 right-2.5 px-2.5 py-1 rounded-full text-[11px] font-bold bg-black/65 text-white backdrop-blur-xs">
+                            📷 {act.total_fotos} fotos
+                          </span>
+                        )}
+                      </div>
+                    )}
+                    <div className="p-6 pb-0">
                     <div className="flex items-center justify-between gap-2 mb-3">
                       <span className="px-2.5 py-1 rounded-md text-xs font-bold uppercase tracking-wider bg-primary-soft dark:bg-primary-soft/70 text-primary dark:text-primary-hover">
                         {act.tipo_actividad}
@@ -154,7 +181,9 @@ export function VoluntariadoSection() {
                       </div>
                     </div>
                   </div>
+                  </div>
 
+                  <div className="p-6 pt-0">
                   <button
                     disabled={sinCupos}
                     onClick={() => handleInscribirseClick(act)}
@@ -169,6 +198,7 @@ export function VoluntariadoSection() {
                     </svg>
                     {sinCupos ? 'Sin cupos disponibles' : 'Inscribirme como Voluntario'}
                   </button>
+                  </div>
                 </div>
               );
             })}

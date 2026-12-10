@@ -3,6 +3,7 @@ import { NavLink } from 'react-router-dom';
 import { useAuth } from '../../../context/AuthContext';
 
 const opciones = [
+  { nombre: 'Recojos de donaciones', ruta: '/voluntarios/recojos', roles: ['Voluntario'] },
   {
     nombre: 'Solicitudes',
     ruta: '/voluntarios/solicitudes',
@@ -21,7 +22,12 @@ const opciones = [
   {
     nombre: 'Control de asistencia',
     ruta: '/voluntarios/asistencia',
-    roles: ['Coordinador'],
+    roles: ['Administrador', 'Admin', 'Coordinador'],
+  },
+  {
+    nombre: 'Desempeño y bloqueos',
+    ruta: '/voluntarios/gestion',
+    roles: ['Administrador', 'Admin', 'Coordinador'],
   },
   {
     nombre: 'Mi disponibilidad',

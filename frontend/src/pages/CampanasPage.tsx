@@ -5,7 +5,8 @@ import { campanaApi } from '../api/campana.api';
 import { ayudaApi } from '../api/ayuda.api';
 import api from '../api/client';
 import { MapaSelectorUbicacion } from '../components/donaciones/MapaRecojo';
-import { FotoActividadBlob, PanelFotosActividad } from '../components/campanas/FotosActividad';
+import { FotoActividadBlob, FotoActividadPortada, PanelFotosActividad } from '../components/campanas/FotosActividad';
+import { PanelReporteCampanaModal, PanelReporteActividadModal } from '../components/campanas/PanelReportesModal';
 import type {
   Campana,
   CampanaFormDTO,
@@ -14,9 +15,12 @@ import type {
   ParticipacionItem,
   EstadoCampana,
   TipoActividad,
+  ReporteCampana,
+  ReporteActividad,
 } from '../types/campana.types';
 import type { SolicitudAyuda } from '../types/ayuda.types';
 import { useNavigate, useSearchParams } from 'react-router-dom';
+import { ETIQUETA_TRANSPORTE } from '../utils/donacionFormat';
 
 interface DonacionHistorial {
   id_donacion: number;
@@ -173,6 +177,7 @@ export default function CampanasPage() {
 
   const [modalActividadAbierto, setModalActividadAbierto] = useState(false);
   const [actividadEditando, setActividadEditando] = useState<Actividad | null>(null);
+  const [fotosNuevasActividad, setFotosNuevasActividad] = useState<File[]>([]);
   const [formActividad, setFormActividad] = useState<ActividadFormDTO>({
     nombre: '',
     descripcion: '',
@@ -191,10 +196,47 @@ export default function CampanasPage() {
     estado: 'Planificada',
   });
 
-  // Modal de Asistencia
+  // Modal de Asistencia y Calificación
   const [modalAsistenciaActividad, setModalAsistenciaActividad] = useState<Actividad | null>(null);
   const [voluntariosActividad, setVoluntariosActividad] = useState<ParticipacionItem[]>([]);
   const [cargandoVoluntarios, setCargandoVoluntarios] = useState(false);
+  const [guardandoAsistenciaId, setGuardandoAsistenciaId] = useState<number | null>(null);
+  const [bloqueadosIds, setBloqueadosIds] = useState<Set<number>>(new Set());
+  const [asistenciaDrafts, setAsistenciaDrafts] = useState<
+    Record<number, { calificacion: number; horas: number; observaciones: string; justificada: boolean }>
+  >({});
+
+  // Modales de Reportes / Resumen
+  const [reporteCampana, setReporteCampana] = useState<ReporteCampana | null>(null);
+  const [cargandoReporteCampana, setCargandoReporteCampana] = useState(false);
+  const [reporteActividad, setReporteActividad] = useState<ReporteActividad | null>(null);
+  const [cargandoReporteActividad, setCargandoReporteActividad] = useState(false);
+
+  const abrirReporteCampana = async (campana: Campana) => {
+    setReporteCampana(null);
+    setCargandoReporteCampana(true);
+    try {
+      const rep = await campanaApi.obtenerReporteCampana(campana.id_campana);
+      setReporteCampana(rep);
+    } catch (err: any) {
+      alert(err.response?.data?.error || 'Error al cargar el reporte de la campaña');
+    } finally {
+      setCargandoReporteCampana(false);
+    }
+  };
+
+  const abrirReporteActividad = async (act: Actividad) => {
+    setReporteActividad(null);
+    setCargandoReporteActividad(true);
+    try {
+      const rep = await campanaApi.obtenerReporteActividad(act.id_actividad);
+      setReporteActividad(rep);
+    } catch (err: any) {
+      alert(err.response?.data?.error || 'Error al cargar el reporte de la actividad');
+    } finally {
+      setCargandoReporteActividad(false);
+    }
+  };
 
   // Cargar datos
   const cargarTodo = async () => {
@@ -317,6 +359,7 @@ export default function CampanasPage() {
   // --- Actividades ---
   const abrirCrearActividad = (idCampanaPrevia?: number) => {
     setActividadEditando(null);
+    setFotosNuevasActividad([]);
     setFormActividad({
       nombre: '',
       descripcion: '',
@@ -339,6 +382,7 @@ export default function CampanasPage() {
 
   const abrirEditarActividad = (act: Actividad) => {
     setActividadEditando(act);
+    setFotosNuevasActividad([]);
     setFormActividad({
       nombre: act.nombre,
       descripcion: act.descripcion || '',
@@ -384,9 +428,23 @@ export default function CampanasPage() {
         await campanaApi.actualizarActividad(actividadEditando.id_actividad, payload);
         notificar('Actividad actualizada exitosamente.');
       } else {
-        await campanaApi.crearActividad(payload);
+        const res = await campanaApi.crearActividad(payload);
+        if (fotosNuevasActividad.length > 0 && res.actividad?.id_actividad) {
+          try {
+            await campanaApi.subirFotosActividad(
+              res.actividad.id_actividad,
+              fotosNuevasActividad.slice(0, 5)
+            );
+          } catch (fotoErr: any) {
+            alert(
+              fotoErr.response?.data?.error ||
+                'La actividad se creó, pero no se pudieron subir algunas fotografías.'
+            );
+          }
+        }
         notificar('Actividad creada exitosamente.');
       }
+      setFotosNuevasActividad([]);
       setModalActividadAbierto(false);
       cargarTodo();
     } catch (err: any) {
@@ -408,8 +466,8 @@ export default function CampanasPage() {
   // --- Voluntariado / Participaciones ---
   const inscribirmeActividad = async (idActividad: number) => {
     try {
-      await campanaApi.inscribirse(idActividad);
-      notificar('Solicitud enviada. Quedará pendiente de aprobación.');
+      const resp = await campanaApi.inscribirse(idActividad);
+      notificar(resp?.mensaje || 'Inscripción realizada exitosamente.');
       cargarTodo();
     } catch (err: any) {
       alert(err.response?.data?.error || 'No se pudo completar la inscripción');
@@ -427,35 +485,149 @@ export default function CampanasPage() {
     }
   };
 
-  // --- Gestión de Asistencia ---
+  // --- Gestión de Asistencia, Calificación y Bloqueos ---
+  const inicializarDrafts = (vols: ParticipacionItem[]) => {
+    const mapa: Record<number, { calificacion: number; horas: number; observaciones: string; justificada: boolean }> = {};
+    vols.forEach((v) => {
+      mapa[v.id_participacion] = {
+        calificacion: v.calificacion ?? 5,
+        horas: Number(v.horas_acreditadas) > 0 ? Number(v.horas_acreditadas) : 3,
+        observaciones: v.observaciones || '',
+        justificada: Boolean(v.justificada),
+      };
+    });
+    setAsistenciaDrafts(mapa);
+  };
+
   const abrirAsistencia = async (act: Actividad) => {
     setModalAsistenciaActividad(act);
     setCargandoVoluntarios(true);
     try {
-      const vols = await campanaApi.listarVoluntariosActividad(act.id_actividad);
+      const [vols, resumen] = await Promise.all([
+        campanaApi.listarVoluntariosActividad(act.id_actividad),
+        campanaApi.listarResumenVoluntarios().catch(() => []),
+      ]);
       setVoluntariosActividad(vols);
+      inicializarDrafts(vols);
+      setBloqueadosIds(new Set(resumen.filter((r) => r.bloqueado).map((r) => r.id_usuario)));
     } catch (err: any) {
-      alert('Error al cargar la lista de voluntarios de la actividad');
+      alert(err.response?.data?.error || 'Error al cargar la lista de voluntarios de la actividad');
+      setModalAsistenciaActividad(null);
     } finally {
       setCargandoVoluntarios(false);
     }
   };
 
-  const marcarAsistenciaVoluntario = async (part: ParticipacionItem, asistio: boolean) => {
+  const revisarSolicitudVoluntario = async (
+    part: ParticipacionItem,
+    decision: 'Confirmado' | 'Rechazado'
+  ) => {
     try {
-      await campanaApi.registrarAsistencia(part.id_participacion, {
-        asistio,
-        horas_acreditadas: asistio ? (part.horas_acreditadas > 0 ? part.horas_acreditadas : 3) : 0,
-        observaciones: asistio ? 'Asistencia cumplida satisfactoriamente' : 'No asistió a la convocatoria',
-      });
-      notificar(`Asistencia registrada. Voluntario ${asistio ? 'acreditado y aprobado' : 'marcado como no asistió'}.`);
+      await campanaApi.revisarSolicitudActividad(part.id_participacion, decision);
+      notificar(
+        decision === 'Confirmado'
+          ? `Solicitud aceptada: ${part.voluntario_nombre} fue habilitado para la actividad.`
+          : `Solicitud rechazada para ${part.voluntario_nombre}.`
+      );
       if (modalAsistenciaActividad) {
         const vols = await campanaApi.listarVoluntariosActividad(modalAsistenciaActividad.id_actividad);
         setVoluntariosActividad(vols);
+        inicializarDrafts(vols);
+      }
+      cargarTodo();
+    } catch (err: any) {
+      alert(err.response?.data?.error || 'No se pudo procesar la solicitud del voluntario');
+    }
+  };
+
+  const actualizarDraftAsistencia = (
+    idParticipacion: number,
+    patch: Partial<{ calificacion: number; horas: number; observaciones: string; justificada: boolean }>
+  ) => {
+    setAsistenciaDrafts((prev) => ({
+      ...prev,
+      [idParticipacion]: {
+        calificacion: prev[idParticipacion]?.calificacion ?? 5,
+        horas: prev[idParticipacion]?.horas ?? 3,
+        observaciones: prev[idParticipacion]?.observaciones ?? '',
+        justificada: prev[idParticipacion]?.justificada ?? false,
+        ...patch,
+      },
+    }));
+  };
+
+  const marcarAsistenciaVoluntario = async (part: ParticipacionItem, asistio: boolean) => {
+    const draft = asistenciaDrafts[part.id_participacion] ?? {
+      calificacion: part.calificacion ?? 5,
+      horas: Number(part.horas_acreditadas) > 0 ? Number(part.horas_acreditadas) : 3,
+      observaciones: part.observaciones || '',
+      justificada: Boolean(part.justificada),
+    };
+    try {
+      setGuardandoAsistenciaId(part.id_participacion);
+      await campanaApi.registrarAsistencia(part.id_participacion, {
+        asistio,
+        horas_acreditadas: asistio ? Math.max(0, Number(draft.horas) || 0) : 0,
+        observaciones:
+          draft.observaciones.trim() ||
+          (asistio ? 'Asistencia y desempeño evaluados satisfactoriamente' : 'No asistió a la convocatoria'),
+        calificacion: asistio ? draft.calificacion : undefined,
+        justificada: asistio ? false : draft.justificada,
+      });
+      notificar(
+        asistio
+          ? `Asistencia y calificación (${draft.calificacion}★) registradas correctamente.`
+          : `Ausencia ${draft.justificada ? 'justificada' : 'injustificada'} registrada.`
+      );
+      if (modalAsistenciaActividad) {
+        const [vols, resumen] = await Promise.all([
+          campanaApi.listarVoluntariosActividad(modalAsistenciaActividad.id_actividad),
+          campanaApi.listarResumenVoluntarios().catch(() => []),
+        ]);
+        setVoluntariosActividad(vols);
+        inicializarDrafts(vols);
+        setBloqueadosIds(new Set(resumen.filter((r) => r.bloqueado).map((r) => r.id_usuario)));
       }
       cargarTodo();
     } catch (err: any) {
       alert(err.response?.data?.error || 'Error al registrar asistencia');
+    } finally {
+      setGuardandoAsistenciaId(null);
+    }
+  };
+
+  const toggleBloqueoDesdeModal = async (part: ParticipacionItem) => {
+    const estaBloqueado = bloqueadosIds.has(part.id_voluntario);
+    if (estaBloqueado) {
+      const motivo = window.prompt(
+        `Ingresa el motivo para desbloquear a ${part.voluntario_nombre}:`,
+        'Habilitado nuevamente por coordinación'
+      );
+      if (!motivo?.trim()) return;
+      try {
+        await campanaApi.desbloquearVoluntario(part.id_voluntario, motivo.trim());
+        setBloqueadosIds((prev) => {
+          const next = new Set(prev);
+          next.delete(part.id_voluntario);
+          return next;
+        });
+        notificar(`${part.voluntario_nombre} fue desbloqueado.`);
+      } catch (err: any) {
+        alert(err.response?.data?.error || 'No se pudo desbloquear al voluntario.');
+      }
+    } else {
+      const motivo = window.prompt(
+        `Ingresa el motivo para bloquear a ${part.voluntario_nombre} (no podrá inscribirse a actividades):`,
+        'Inasistencias reiteradas / incumplimiento de compromiso'
+      );
+      if (!motivo?.trim()) return;
+      try {
+        await campanaApi.bloquearVoluntario(part.id_voluntario, motivo.trim(), 'MANUAL');
+        setBloqueadosIds((prev) => new Set(prev).add(part.id_voluntario));
+        notificar(`${part.voluntario_nombre} fue bloqueado y notificado.`);
+      } catch (err: any) {
+        alert(err.response?.data?.error || 'No se pudo bloquear al voluntario.');
+      }
     }
   };
 
@@ -743,6 +915,14 @@ export default function CampanasPage() {
                             >
                               {Icono.list}
                               <span className="truncate">Actividades ({c.total_actividades || 0})</span>
+                            </button>
+
+                            <button
+                              onClick={() => abrirReporteCampana(c)}
+                              title="Ver resumen y reporte de la campaña"
+                              className="press min-h-[38px] px-3 py-2 bg-surface-elevated dark:bg-surface-elevated hover:bg-surface-inset/70 text-text dark:text-text border border-border/80 rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 col-span-2 sm:col-span-1"
+                            >
+                              <span>📊 Resumen</span>
                             </button>
                           </div>
 
@@ -1079,10 +1259,39 @@ export default function CampanasPage() {
                     return (
                       <div
                         key={act.id_actividad}
-                        className="bg-surface dark:bg-surface rounded-2xl border border-border dark:border-border shadow-soft hover:shadow-lift hover:border-border-strong/60 transition-[box-shadow,border-color] duration-200 p-4 sm:p-6 flex flex-col justify-between"
+                        className="bg-surface dark:bg-surface rounded-2xl border border-border dark:border-border shadow-soft hover:shadow-lift hover:border-border-strong/60 transition-[box-shadow,border-color] duration-200 overflow-hidden flex flex-col justify-between"
                       >
                         <div>
-                          <div className="flex items-center justify-between gap-2 mb-2.5">
+                          {act.portada_foto_id && (
+                            <button
+                              type="button"
+                              onClick={async () => {
+                                try {
+                                  const detalle = await campanaApi.obtenerActividadPorId(act.id_actividad);
+                                  setGaleriaActividad(detalle);
+                                } catch (err: any) {
+                                  alert(err.response?.data?.error || 'No se pudieron cargar las fotografías.');
+                                }
+                              }}
+                              className="group relative block h-40 w-full overflow-hidden bg-surface-sunken border-b border-border/70 text-left"
+                              title="Ver galería de fotografías"
+                            >
+                              <FotoActividadPortada
+                                idActividad={act.id_actividad}
+                                idFoto={act.portada_foto_id}
+                                alt={act.nombre}
+                                className="h-full w-full object-cover group-hover:scale-105 transition-transform duration-300"
+                              />
+                              {(act.total_fotos ?? 0) > 1 && (
+                                <span className="absolute bottom-2 right-2 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-black/65 text-white backdrop-blur-xs">
+                                  📷 {act.total_fotos} fotos
+                                </span>
+                              )}
+                            </button>
+                          )}
+
+                          <div className="p-4 sm:p-6 pb-3">
+                            <div className="flex items-center justify-between gap-2 mb-2.5">
                             <div className="flex flex-wrap items-center gap-1.5">
                               <span
                                 className={`px-2.5 py-1 rounded-md text-[11px] font-bold uppercase tracking-wider ${
@@ -1179,6 +1388,20 @@ export default function CampanasPage() {
                                     Donante: {act.donacion.donante_nombre}
                                   </div>
                                 )}
+                                <div className="text-text-muted dark:text-text-subtle">
+                                  Carga: {act.donacion.recojo.descripcion_carga} · {act.donacion.recojo.tamano_carga}
+                                </div>
+                                <div className="text-text-muted dark:text-text-subtle">
+                                  Transporte estimado: {ETIQUETA_TRANSPORTE[act.donacion.recojo.tipo_transporte as keyof typeof ETIQUETA_TRANSPORTE]} · {act.donacion.recojo.costo_transporte_bob.toFixed(2)} Bs
+                                  {act.donacion.recojo.financiado_por === 'DONANTE'
+                                    ? ' (donante)'
+                                    : act.donacion.recojo.financiado_por === 'ASOCIACION'
+                                      ? ' (asociación)'
+                                      : ' (sin costo)'}
+                                </div>
+                                <div className="text-text-muted dark:text-text-subtle">
+                                  Equipo requerido: {act.voluntarios_inscritos ?? 0} / {act.donacion.recojo.voluntarios_requeridos} voluntarios · horario del donante: {act.donacion.recojo.hora_inicio} a {act.donacion.recojo.hora_fin}
+                                </div>
                                 {act.donacion.recojo.voluntario_nombre && (
                                   <div className="text-success dark:text-success font-semibold">
                                     Voluntario asignado: {act.donacion.recojo.voluntario_nombre}
@@ -1201,9 +1424,35 @@ export default function CampanasPage() {
                               <span>Actividad {act.estado.toLowerCase()}. Convocatoria cerrada.</span>
                             </div>
                           )}
+                          </div>
                         </div>
 
-                        <div className="space-y-2 pt-3 border-t border-border/80 dark:border-border">
+                        <div className="space-y-2 p-4 sm:px-6 pt-3 border-t border-border/80 dark:border-border">
+                          {act.es_recoleccion && act.donacion?.recojo && (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (esAdmin || esVoluntario || esCoordinador) {
+                                  navigate(`/donaciones?seccion=mapa_recojos&donacionId=${act.donacion!.id_donacion}`);
+                                } else if (
+                                  act.donacion?.recojo?.latitud !== null &&
+                                  act.donacion?.recojo?.longitud !== null
+                                ) {
+                                  window.open(
+                                    `https://www.google.com/maps?q=${act.donacion!.recojo!.latitud},${act.donacion!.recojo!.longitud}`,
+                                    '_blank',
+                                    'noopener,noreferrer'
+                                  );
+                                } else {
+                                  navigate('/donaciones');
+                                }
+                              }}
+                              className="press w-full py-2 px-3 rounded-xl text-xs font-semibold border border-primary/35 bg-primary-soft/60 hover:bg-primary-soft text-primary inline-flex items-center justify-center gap-1.5"
+                            >
+                              {Icono.pin}
+                              <span>Más información · Ver ubicación en mapa</span>
+                            </button>
+                          )}
                           {/* Botón de inscripción para el usuario */}
                           {solicitudPendiente ? (
                             <div className="flex items-center justify-between bg-warning-soft dark:bg-warning-soft/60 border border-warning/25 p-2.5 rounded-xl">
@@ -1263,7 +1512,7 @@ export default function CampanasPage() {
                             </>
                           )}
 
-                          {act.total_fotos !== undefined && act.total_fotos > 0 && (
+                          {((act.total_fotos !== undefined && act.total_fotos > 0) || esCoordinador) && (
                             <button
                               onClick={async () => {
                                 try {
@@ -1275,9 +1524,17 @@ export default function CampanasPage() {
                               }}
                               className="press w-full py-2 px-3 rounded-xl text-xs font-semibold border border-border bg-surface-elevated hover:bg-surface-inset/70 text-text inline-flex items-center justify-center gap-1.5"
                             >
-                              📷 Ver fotografías ({act.total_fotos})
+                              📷 {act.total_fotos && act.total_fotos > 0 ? `Ver fotografías (${act.total_fotos})` : 'Agregar / ver fotografías'}
                             </button>
                           )}
+
+                          <button
+                            onClick={() => abrirReporteActividad(act)}
+                            title="Ver resumen y reporte de la actividad"
+                            className="press w-full py-2 px-3 rounded-xl text-xs font-semibold border border-border bg-surface-elevated hover:bg-surface-inset/70 text-text inline-flex items-center justify-center gap-1.5"
+                          >
+                            <span>📊 Ver Resumen / Reporte</span>
+                          </button>
 
                           {/* Acciones de administración / coordinación */}
                           {esCoordinador && (
@@ -1394,9 +1651,16 @@ export default function CampanasPage() {
                           <p className="text-xs text-text-muted dark:text-text-subtle italic">"{p.observaciones}"</p>
                         )}
                         <div className="flex items-center justify-between pt-1">
-                          <span className="text-xs font-extrabold text-text dark:text-text tabular-nums">
-                            {p.asistio ? `${p.horas_acreditadas} hrs acreditadas` : 'Sin horas acreditadas'}
-                          </span>
+                          <div className="flex items-center gap-2">
+                            <span className="text-xs font-extrabold text-text dark:text-text tabular-nums">
+                              {p.asistio ? `${p.horas_acreditadas} hrs acreditadas` : 'Sin horas acreditadas'}
+                            </span>
+                            {p.calificacion && (
+                              <span className="text-xs font-bold text-amber-500">
+                                {'★'.repeat(p.calificacion)}{'☆'.repeat(5 - p.calificacion)}
+                              </span>
+                            )}
+                          </div>
                           {!p.asistio && ['Pendiente', 'Inscrito', 'Confirmado'].includes(p.estado) && (
                             <button
                               onClick={() => cancelarInscripcion(p.id_actividad)}
@@ -1458,7 +1722,12 @@ export default function CampanasPage() {
                               </span>
                             </td>
                             <td className="p-4 font-extrabold text-text dark:text-text">
-                              {p.asistio ? `${p.horas_acreditadas} hrs` : '-'}
+                              <div>{p.asistio ? `${p.horas_acreditadas} hrs` : '-'}</div>
+                              {p.calificacion && (
+                                <div className="text-xs text-amber-500 mt-0.5">
+                                  {'★'.repeat(p.calificacion)}{'☆'.repeat(5 - p.calificacion)} ({p.calificacion}/5)
+                                </div>
+                              )}
                             </td>
                             <td className="p-4 text-xs text-text-muted dark:text-text-subtle italic max-w-xs truncate">
                               {p.observaciones || 'Sin observaciones'}
@@ -1636,7 +1905,19 @@ export default function CampanasPage() {
                   {Icono.close}
                 </button>
               </div>
-              {!galeriaActividad.fotos || galeriaActividad.fotos.length === 0 ? (
+              {esCoordinador ? (
+                <PanelFotosActividad
+                  idActividad={galeriaActividad.id_actividad}
+                  puedeEditar={true}
+                  onCambio={() => {
+                    cargarTodo();
+                    campanaApi
+                      .obtenerActividadPorId(galeriaActividad.id_actividad)
+                      .then((act) => setGaleriaActividad(act))
+                      .catch(() => undefined);
+                  }}
+                />
+              ) : !galeriaActividad.fotos || galeriaActividad.fotos.length === 0 ? (
                 <p className="text-sm text-text-muted py-8 text-center">Esta actividad aún no tiene fotografías.</p>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -1861,7 +2142,7 @@ export default function CampanasPage() {
                 )}
               </div>
 
-              {actividadEditando && (
+              {actividadEditando ? (
                 <PanelFotosActividad
                   idActividad={actividadEditando.id_actividad}
                   puedeEditar={esCoordinador}
@@ -1873,6 +2154,51 @@ export default function CampanasPage() {
                       .catch(() => undefined);
                   }}
                 />
+              ) : (
+                <div className="space-y-2 rounded-xl border border-border bg-surface-sunken/40 p-3.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="block text-xs font-bold text-text dark:text-text-subtle uppercase">
+                      Fotografías iniciales (opcional, máx. 5)
+                    </label>
+                    <label className="press cursor-pointer rounded-lg border border-border bg-surface px-2.5 py-1 text-[11px] font-semibold text-primary hover:bg-primary-soft">
+                      + Seleccionar fotos
+                      <input
+                        type="file"
+                        accept="image/jpeg,image/png,image/webp"
+                        multiple
+                        className="hidden"
+                        onChange={(e) => {
+                          const elegidas = Array.from(e.target.files || []);
+                          if (elegidas.length > 0) {
+                            setFotosNuevasActividad((prev) => [...prev, ...elegidas].slice(0, 5));
+                          }
+                          e.target.value = '';
+                        }}
+                      />
+                    </label>
+                  </div>
+                  {fotosNuevasActividad.length === 0 ? (
+                    <p className="text-[11px] text-text-muted">
+                      Formatos JPG, PNG o WEBP (hasta 5 MB cada una). Se guardarán en almacenamiento local al crear la actividad.
+                    </p>
+                  ) : (
+                    <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
+                      {fotosNuevasActividad.map((file, idx) => (
+                        <div key={`${file.name}-${idx}`} className="relative rounded-lg border border-border bg-surface p-1.5 text-[10px]">
+                          <p className="truncate font-semibold text-text">{file.name}</p>
+                          <p className="text-text-subtle">{Math.round(file.size / 1024)} KB</p>
+                          <button
+                            type="button"
+                            onClick={() => setFotosNuevasActividad((prev) => prev.filter((_, i) => i !== idx))}
+                            className="mt-1 text-error font-bold hover:underline"
+                          >
+                            Quitar
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
               )}
 
               <div className="flex flex-col-reverse sm:flex-row justify-end gap-2.5 sm:gap-3 pt-4 border-t border-border dark:border-border">
@@ -1906,7 +2232,9 @@ export default function CampanasPage() {
               <div className="flex justify-between items-start mb-4">
                 <div>
                   <span className="text-[11px] font-bold text-primary dark:text-primary-hover uppercase tracking-wider">
-                    Control y Acreditación de Voluntarios
+                    {modalAsistenciaActividad.es_recoleccion
+                      ? 'Solicitudes de Voluntarios para Recojo'
+                      : 'Gestión y Control de Voluntarios'}
                   </span>
                   <h3 className="text-xl font-bold text-text dark:text-text mt-1">{modalAsistenciaActividad.nombre}</h3>
                   <p className="text-xs text-text-muted dark:text-text-subtle flex flex-wrap items-center gap-3 mt-1 tabular-nums">
@@ -1933,52 +2261,208 @@ export default function CampanasPage() {
               </div>
             ) : (
               <div className="divide-y divide-border dark:divide-neutral-800">
-                {voluntariosActividad.map((v) => (
-                  <div key={v.id_participacion} className="py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div>
-                      <p className="font-bold text-text dark:text-text text-sm">{v.voluntario_nombre}</p>
-                      <p className="text-xs text-text-muted dark:text-text-subtle">{v.voluntario_correo} • Tel: {v.voluntario_telefono || 'No registrado'}</p>
-                      {v.observaciones && <p className="text-xs text-text-muted dark:text-text-subtle italic mt-0.5">"{v.observaciones}"</p>}
-                    </div>
+                {voluntariosActividad.map((v) => {
+                  const draft = asistenciaDrafts[v.id_participacion] ?? {
+                    calificacion: v.calificacion ?? 5,
+                    horas: Number(v.horas_acreditadas) > 0 ? Number(v.horas_acreditadas) : 3,
+                    observaciones: v.observaciones || '',
+                    justificada: Boolean(v.justificada),
+                  };
+                  const guardando = guardandoAsistenciaId === v.id_participacion;
+                  const estaBloqueado = bloqueadosIds.has(v.id_voluntario);
 
-                    <div className="flex items-center gap-2 shrink-0">
-                      {v.asistio ? (
-                        <div className="flex items-center gap-2">
-                          <span className="px-3 py-1 rounded-full text-xs font-bold bg-success-soft text-success dark:bg-success-soft dark:text-success tabular-nums">
-                            ✓ Asistió ({v.horas_acreditadas} hrs)
-                          </span>
+                  return (
+                    <div key={v.id_participacion} className="py-4 space-y-3">
+                      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-2">
+                        <div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <p className="font-bold text-text dark:text-text text-sm">{v.voluntario_nombre}</p>
+                            {v.asistio || v.estado === 'Asistio' ? (
+                              <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-success-soft text-success tabular-nums">
+                                ✓ Asistió ({v.horas_acreditadas} hrs){v.calificacion ? ` · ★ ${v.calificacion}/5` : ''}
+                              </span>
+                            ) : v.estado === 'No_Asistio' ? (
+                              <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-error-soft text-error">
+                                ✗ No Asistió ({v.justificada ? 'Justificada' : 'Injustificada'})
+                              </span>
+                            ) : v.estado === 'Rechazado' ? (
+                              <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-error-soft text-error">
+                                ✕ Rechazado
+                              </span>
+                            ) : (
+                              <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-primary-soft text-primary">
+                                {v.estado === 'Confirmado' ? '✓ Aceptado' : v.estado}
+                              </span>
+                            )}
+                            {estaBloqueado && (
+                              <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-error text-white">
+                                🚫 Bloqueado
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-xs text-text-muted dark:text-text-subtle mt-0.5">
+                            {v.voluntario_correo} • Tel: {v.voluntario_telefono || 'No registrado'}
+                          </p>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          {v.estado === 'Pendiente' && (
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => revisarSolicitudVoluntario(v, 'Confirmado')}
+                                className="press px-2.5 py-1 bg-primary hover:bg-primary-hover text-on-primary rounded-lg text-[11px] font-semibold shadow-soft"
+                              >
+                                Aceptar
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => revisarSolicitudVoluntario(v, 'Rechazado')}
+                                className="press px-2.5 py-1 bg-error-soft hover:bg-error-soft/80 text-error rounded-lg text-[11px] font-semibold border border-error/25"
+                              >
+                                Rechazar
+                              </button>
+                            </>
+                          )}
+                          {(v.estado === 'Confirmado' || v.estado === 'Inscrito') && (
+                            <button
+                              type="button"
+                              onClick={() => revisarSolicitudVoluntario(v, 'Rechazado')}
+                              className="press px-2.5 py-1 bg-error-soft hover:bg-error-soft/80 text-error rounded-lg text-[11px] font-semibold border border-error/25"
+                            >
+                              Rechazar
+                            </button>
+                          )}
+                          {v.estado === 'Rechazado' && (
+                            <button
+                              type="button"
+                              onClick={() => revisarSolicitudVoluntario(v, 'Confirmado')}
+                              className="press px-2.5 py-1 bg-primary hover:bg-primary-hover text-on-primary rounded-lg text-[11px] font-semibold shadow-soft"
+                            >
+                              Aceptar
+                            </button>
+                          )}
                           <button
-                            onClick={() => marcarAsistenciaVoluntario(v, false)}
-                            className="press px-2 py-1 text-xs text-error dark:text-error hover:underline"
-                            title="Desmarcar o rectificar asistencia"
+                            type="button"
+                            onClick={() => toggleBloqueoDesdeModal(v)}
+                            className={`press px-2.5 py-1 rounded-lg text-[11px] font-semibold border shrink-0 ${
+                              estaBloqueado
+                                ? 'border-success/40 bg-success-soft text-success hover:bg-success/20'
+                                : 'border-error/30 bg-error-soft/70 text-error hover:bg-error-soft'
+                            }`}
                           >
-                            Modificar
+                            {estaBloqueado ? '🔓 Desbloquear voluntario' : '🚫 Bloquear voluntario'}
                           </button>
                         </div>
-                      ) : (
-                        <div className="flex gap-2">
-                          <button
-                            onClick={() => marcarAsistenciaVoluntario(v, true)}
-                            className="press px-3 py-1.5 bg-primary hover:bg-primary-hover text-on-primary rounded-lg text-xs font-semibold shadow-soft"
-                          >
-                            Marcar Asistió
-                          </button>
-                          <button
-                            onClick={() => marcarAsistenciaVoluntario(v, false)}
-                            className="press px-3 py-1.5 bg-surface-elevated dark:bg-surface-elevated hover:bg-surface-inset/70 text-text dark:text-text-subtle rounded-lg text-xs font-semibold border border-border/70"
-                          >
-                            No Asistió
-                          </button>
+                      </div>
+
+                      {/* Controles de evaluación detallada (Estrellas, Horas, Detalles y Justificación) */}
+                      {v.estado !== 'Pendiente' && v.estado !== 'Rechazado' && (
+                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 bg-surface-sunken/60 p-3 rounded-xl border border-border/70">
+                        <div className="sm:col-span-4">
+                          <label className="block text-[10.5px] font-bold uppercase text-text-subtle mb-1">
+                            Calificación desempeño
+                          </label>
+                          <div className="flex items-center gap-1">
+                            {[1, 2, 3, 4, 5].map((star) => (
+                              <button
+                                key={star}
+                                type="button"
+                                disabled={guardando}
+                                onClick={() => actualizarDraftAsistencia(v.id_participacion, { calificacion: star })}
+                                className={`text-lg leading-none transition-transform hover:scale-110 ${
+                                  star <= draft.calificacion ? 'text-amber-500' : 'text-text-subtle/40'
+                                }`}
+                                title={`Calificar con ${star} estrella(s)`}
+                              >
+                                ★
+                              </button>
+                            ))}
+                            <span className="ml-1 text-xs font-bold text-text tabular-nums">{draft.calificacion}/5</span>
+                          </div>
                         </div>
+
+                        <div className="sm:col-span-3">
+                          <label className="block text-[10.5px] font-bold uppercase text-text-subtle mb-1">
+                            Horas acreditadas
+                          </label>
+                          <input
+                            type="number"
+                            min="0"
+                            max="24"
+                            step="0.5"
+                            disabled={guardando}
+                            value={draft.horas}
+                            onChange={(e) =>
+                              actualizarDraftAsistencia(v.id_participacion, { horas: Number(e.target.value) })
+                            }
+                            className="w-full px-2.5 py-1.5 rounded-lg border border-border bg-surface text-xs font-semibold text-text tabular-nums"
+                          />
+                        </div>
+
+                        <div className="sm:col-span-5">
+                          <label className="block text-[10.5px] font-bold uppercase text-text-subtle mb-1">
+                            Detalle / Observaciones
+                          </label>
+                          <input
+                            type="text"
+                            disabled={guardando}
+                            value={draft.observaciones}
+                            onChange={(e) =>
+                              actualizarDraftAsistencia(v.id_participacion, { observaciones: e.target.value })
+                            }
+                            placeholder="Puntualidad, actitud, tarea realizada..."
+                            className="w-full px-2.5 py-1.5 rounded-lg border border-border bg-surface text-xs text-text"
+                          />
+                        </div>
+
+                        <div className="sm:col-span-12 flex flex-wrap items-center justify-between gap-2 pt-1">
+                          <label className="inline-flex items-center gap-1.5 text-xs text-text-muted cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={draft.justificada}
+                              disabled={guardando}
+                              onChange={(e) =>
+                                actualizarDraftAsistencia(v.id_participacion, { justificada: e.target.checked })
+                              }
+                              className="accent-warning"
+                            />
+                            <span>Si no asistió, marcar como ausencia justificada</span>
+                          </label>
+
+                          <div className="flex gap-2">
+                            <button
+                              type="button"
+                              disabled={guardando}
+                              onClick={() => marcarAsistenciaVoluntario(v, true)}
+                              className="press px-3 py-1.5 bg-primary hover:bg-primary-hover text-on-primary rounded-lg text-xs font-semibold shadow-soft disabled:opacity-50"
+                            >
+                              {guardando ? 'Guardando...' : v.asistio ? '✓ Actualizar Asistencia y Calif.' : '✓ Asistió y Calificar'}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={guardando}
+                              onClick={() => marcarAsistenciaVoluntario(v, false)}
+                              className="press px-3 py-1.5 bg-surface-elevated hover:bg-error-soft text-error rounded-lg text-xs font-semibold border border-error/30 disabled:opacity-50"
+                            >
+                              ✗ No Asistió
+                            </button>
+                          </div>
+                        </div>
+                      </div>
                       )}
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
 
             <div className="mt-6 pt-4 border-t border-border dark:border-border flex flex-col sm:flex-row justify-between items-stretch sm:items-center gap-3 text-xs text-text-muted dark:text-text-subtle">
-              <span>* Al confirmar asistencia, la base de datos promueve automáticamente al usuario a Voluntario Aprobado.</span>
+              <span>
+                {modalAsistenciaActividad.es_recoleccion
+                  ? '* Al aceptar la solicitud, el voluntario queda habilitado para ir al recojo, registrar su transporte/pasajes y actualizar el estado en tiempo real.'
+                  : '* Acepta o rechaza las solicitudes de los voluntarios para esta actividad.'}
+              </span>
               <button
                 onClick={() => setModalAsistenciaActividad(null)}
                 className="press w-full sm:w-auto min-h-[44px] px-4 py-2 bg-surface-elevated dark:bg-surface-elevated hover:bg-surface-inset/70 text-text dark:text-text-muted rounded-xl font-semibold border border-border/70"
@@ -1990,6 +2474,25 @@ export default function CampanasPage() {
         </div>,
         document.body
       )}
+
+      {/* MODALES: PANEL DE RESUMEN Y REPORTES POR CAMPAÑA Y ACTIVIDAD */}
+      <PanelReporteCampanaModal
+        reporte={reporteCampana}
+        cargando={cargandoReporteCampana}
+        onClose={() => {
+          setReporteCampana(null);
+          setCargandoReporteCampana(false);
+        }}
+      />
+
+      <PanelReporteActividadModal
+        reporte={reporteActividad}
+        cargando={cargandoReporteActividad}
+        onClose={() => {
+          setReporteActividad(null);
+          setCargandoReporteActividad(false);
+        }}
+      />
     </div>
   );
 }

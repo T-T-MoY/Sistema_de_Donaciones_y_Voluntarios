@@ -16,7 +16,9 @@ import { EstadoBadge } from './EstadoBadge';
 import donacionApi, { leerError } from '../../api/donacion.api';
 import {
   ETIQUETA_ESTADO,
+  ETIQUETA_ESTADO_RECOJO,
   ETIQUETA_TIPO,
+  ETIQUETA_TRANSPORTE,
   formatoCantidad,
   formatoFecha,
   redondear2,
@@ -40,6 +42,10 @@ interface Props {
   onCampanaIdConsumido?: () => void;
   /** Callback invocado cuando el admin/voluntario confirma una recepción física */
   onConfirmRecepcion?: (donacionId: number, tipo: 'ALIMENTO' | 'MATERIAL' | 'ECONOMICO', pendiente: number, unidad: string | null) => void;
+  /** Avisa a la página contenedora que hubo cambios para refrescar el fondo económico */
+  onFondoCambio?: () => void;
+  /** Clave externa para refrescar la tabla cuando se confirma una recepción */
+  refreshKey?: number;
 }
 
 const FILTROS_VACIOS: FiltrosDonacion = {
@@ -65,7 +71,14 @@ const ESTADOS: EstadoDonacion[] = ['REGISTRADA', 'ASIGNADA_PARCIAL', 'ASIGNADA_T
 
 const unidadMostrada = (d: DonacionListaItem): string | null => d.unidad;
 
-const DonacionesTab = ({ rol, campanaIdInicial, onCampanaIdConsumido, onConfirmRecepcion }: Props) => {
+const ESTILO_ESTADO_RECOJO: Record<string, string> = {
+  PENDIENTE: 'border-warning/35 bg-warning-soft text-warning',
+  EN_CAMINO: 'border-primary/35 bg-primary-soft text-primary',
+  RECOGIDA: 'border-info/35 bg-surface-elevated text-info',
+  ENTREGADA_ALMACEN: 'border-success/35 bg-success-soft text-success',
+};
+
+const DonacionesTab = ({ rol, campanaIdInicial, onCampanaIdConsumido, onConfirmRecepcion, onFondoCambio, refreshKey = 0 }: Props) => {
   const { refreshSession } = useAuth();
   const [borrador, setBorrador] = useState<FiltrosDonacion>(FILTROS_VACIOS);
   const [aplicados, setAplicados] = useState<FiltrosDonacion>(FILTROS_VACIOS);
@@ -105,21 +118,39 @@ const DonacionesTab = ({ rol, campanaIdInicial, onCampanaIdConsumido, onConfirmR
     }
   }, [campanaIdInicial, puedeDonar]);
 
-  const cargar = useCallback(async (): Promise<void> => {
-    setCargando(true);
+  const cargar = useCallback(async (silencioso = false): Promise<void> => {
+    if (!silencioso) setCargando(true);
     setError('');
     try {
       setDatos(await donacionApi.listar(aplicados));
     } catch (e) {
-      setError(leerError(e).mensaje);
+      if (!silencioso) setError(leerError(e).mensaje);
     } finally {
-      setCargando(false);
+      if (!silencioso) setCargando(false);
     }
   }, [aplicados]);
 
   useEffect(() => {
     void cargar();
-  }, [cargar]);
+  }, [cargar, refreshKey]);
+
+  // Actualización automática en tiempo real para que el administrador vea cambios del voluntario
+  useEffect(() => {
+    if (formulario !== null || detalleId !== null) return;
+    const intervalo = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void cargar(true);
+      }
+    }, 10_000);
+    const alVolver = () => {
+      if (document.visibilityState === 'visible') void cargar(true);
+    };
+    document.addEventListener('visibilitychange', alVolver);
+    return () => {
+      window.clearInterval(intervalo);
+      document.removeEventListener('visibilitychange', alVolver);
+    };
+  }, [cargar, formulario, detalleId]);
 
   // Campañas activas para el filtro (si existen). El Beneficiario no las usa.
   useEffect(() => {
@@ -287,7 +318,17 @@ const DonacionesTab = ({ rol, campanaIdInicial, onCampanaIdConsumido, onConfirmR
               'Cargando…'
             )}
           </p>
-          <label className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.1em] text-text-muted">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => void cargar(true)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-border bg-surface-elevated px-2.5 py-1 text-[11px] font-semibold text-text-muted hover:text-text"
+              title="Se actualiza automáticamente cada 10 segundos"
+            >
+              <span className="h-2 w-2 rounded-full bg-success animate-pulse" aria-hidden="true" />
+              En tiempo real
+            </button>
+            <label className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.1em] text-text-muted">
             Por página
             <select
               value={aplicados.limit}
@@ -305,6 +346,7 @@ const DonacionesTab = ({ rol, campanaIdInicial, onCampanaIdConsumido, onConfirmR
               ))}
             </select>
           </label>
+          </div>
         </div>
 
         {cargando && !datos ? (
@@ -339,91 +381,196 @@ const DonacionesTab = ({ rol, campanaIdInicial, onCampanaIdConsumido, onConfirmR
           <>
             {/* Tabla (escritorio) */}
             <div className="hidden overflow-x-auto md:block">
-              <table className="w-full text-left">
+              <table className="w-full border-collapse text-left">
                 <caption className="sr-only">Listado de donaciones</caption>
                 <thead>
-                  <tr className="border-b border-border bg-surface text-[10px] font-bold uppercase tracking-[0.14em] text-text-muted">
-                    <th scope="col" className="px-6 py-3">Código</th>
-                    <th scope="col" className="px-3 py-3">Fecha</th>
-                    <th scope="col" className="px-3 py-3">Tipo</th>
-                    <th scope="col" className="px-3 py-3">Destino</th>
-                    <th scope="col" className="px-3 py-3 text-right">{rol === 'Beneficiario' ? 'Asignado' : 'Comprometido'}</th>
-                    {rol === 'Administrador' && <><th scope="col" className="px-3 py-3 text-right">Recibido</th><th scope="col" className="px-3 py-3 text-right">Pendiente recibir</th><th scope="col" className="px-3 py-3 text-right">Disponible</th></>}
-                    {veDonante && <th scope="col" className="px-3 py-3">Donante</th>}
-                    <th scope="col" className="px-3 py-3">Estado</th>
-                    <th scope="col" className="px-6 py-3 text-right">Detalle</th>
+                  <tr className="border-b border-border bg-surface-elevated/70 text-[11px] font-bold uppercase tracking-[0.08em] text-text-muted">
+                    <th scope="col" className="whitespace-nowrap px-4 py-3.5">Donación</th>
+                    <th scope="col" className="whitespace-nowrap px-3 py-3.5">Tipo</th>
+                    <th scope="col" className="whitespace-nowrap px-3 py-3.5">Destino</th>
+                    <th scope="col" className="whitespace-nowrap px-3 py-3.5">
+                      {rol === 'Beneficiario' ? 'Asignado' : 'Cantidades'}
+                    </th>
+                    {veDonante && <th scope="col" className="whitespace-nowrap px-3 py-3.5">Donante / Recojo</th>}
+                    <th scope="col" className="whitespace-nowrap px-3 py-3.5">Estado</th>
+                    <th scope="col" className="whitespace-nowrap px-4 py-3.5 text-right">Acciones</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-border">
-                  {datos.items.map((d) => (
-                    <tr key={d.id_donacion} className="text-sm text-text hover:bg-surface/60">
-                      <td className="px-6 py-3 font-semibold tabular-nums">{d.codigo}</td>
-                      <td className="px-3 py-3 text-text-muted">{formatoFecha(d.fecha_donacion)}</td>
-                      <td className="px-3 py-3">
-                        {ETIQUETA_TIPO[d.tipo_donacion]}
-                        {d.categoria && <span className="block text-xs text-text-muted">{d.categoria}</span>}
-                      </td>
-                      <td className="px-3 py-3">
-                        {d.campana_id ? (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-success-soft dark:bg-success-soft/60 px-2.5 py-0.5 text-xs font-semibold text-success dark:text-success border border-success/25 dark:border-success/30" title={`Campaña: ${d.campana_nombre || `#${d.campana_id}`}`}>
-                            🎯 {d.campana_nombre || `Campaña #${d.campana_id}`}
+                <tbody className="divide-y divide-border/80">
+                  {datos.items.map((d) => {
+                    const unidad = unidadMostrada(d);
+                    const pendiente = Math.max(0, (d.cantidad || 0) - d.cantidad_recibida);
+                    const porcentajeRecibido =
+                      d.cantidad > 0 ? Math.min(100, Math.round((d.cantidad_recibida / d.cantidad) * 100)) : 0;
+                    const puedeConfirmarRecepcion =
+                      rol === 'Administrador' &&
+                      d.estado !== 'ANULADA' &&
+                      d.cantidad_recibida < (d.cantidad || 0) &&
+                      Boolean(onConfirmRecepcion);
+
+                    return (
+                      <tr
+                        key={d.id_donacion}
+                        className="text-sm text-text transition-colors hover:bg-surface-elevated/50"
+                      >
+                        {/* Código + Fecha */}
+                        <td className="whitespace-nowrap px-4 py-3.5 align-middle">
+                          <span className="block font-semibold tracking-tight tabular-nums text-text">
+                            {d.codigo}
                           </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-surface-inset px-2.5 py-0.5 text-xs font-semibold text-text-muted border border-border" title="Donación al Inventario Central">
-                            📦 Inventario
+                          <span className="mt-0.5 block text-xs tabular-nums text-text-muted">
+                            {formatoFecha(d.fecha_donacion)}
                           </span>
-                        )}
-                      </td>
-                      <td className="px-3 py-3 text-right font-semibold tabular-nums">{formatoCantidad(d.cantidad, unidadMostrada(d))}</td>
-                      {rol === 'Administrador' && (
-                        <>
-                          <td className="px-3 py-3 text-right tabular-nums text-text-muted">{formatoCantidad(d.cantidad_recibida, unidadMostrada(d))}</td>
-                          <td className="px-3 py-3 text-right tabular-nums text-text-muted">{d.estado === 'ANULADA' ? '—' : formatoCantidad(Math.max(0, d.cantidad - d.cantidad_recibida), unidadMostrada(d))}</td>
-                          <td className="px-3 py-3 text-right tabular-nums text-text-muted">{d.estado === 'ANULADA' ? '—' : formatoCantidad(d.saldo, unidadMostrada(d))}</td>
-                          <td className="px-3 py-3 text-right">
-                            {d.cantidad_recibida < (d.cantidad || 0) && onConfirmRecepcion
-                              ? (
-                                <button
-                                  type="button"
-                                  className={btnPrimario}
-                                  onClick={() => {
-                                    onConfirmRecepcion(
-                                      d.id_donacion,
-                                      d.tipo_donacion as 'ALIMENTO' | 'MATERIAL' | 'ECONOMICO',
-                                      redondear2((d.cantidad || 0) - d.cantidad_recibida),
-                                      d.unidad ?? null
-                                    );
-                                  }}
-                                  title="Confirmar recepción física"
-                                >
-                                  Confirmar recepción
-                                </button>
-                              ) : null}
-                          </td>
-                        </>
-                      )}
-                      {veDonante && (
-                        <td className="max-w-[210px] truncate px-3 py-3 text-text-muted">
-                          {d.es_anonima ? (
-                            <span className="inline-flex items-center gap-1 rounded-full bg-primary-soft px-2 py-0.5 text-xs font-semibold text-primary">🕵️ Anónimo</span>
-                          ) : (
-                            d.donante_nombre ?? '—'
-                          )}
-                          {d.tiene_recojo && (
-                            <span className="mt-0.5 block text-[11px] font-semibold text-info">🚚 Recojo · {d.voluntario_nombre || 'Pendiente'}</span>
+                        </td>
+
+                        {/* Tipo + Categoría */}
+                        <td className="px-3 py-3.5 align-middle">
+                          <span className="font-medium text-text">{ETIQUETA_TIPO[d.tipo_donacion]}</span>
+                          {d.categoria && (
+                            <span className="mt-0.5 block max-w-[140px] truncate text-xs text-text-muted" title={d.categoria}>
+                              {d.categoria}
+                            </span>
                           )}
                         </td>
-                      )}
-                      <td className="px-3 py-3">
-                        <EstadoBadge estado={d.estado} />
-                      </td>
-                      <td className="px-6 py-3 text-right">
-                        <button type="button" className={btnSecundario} onClick={() => setDetalleId(d.id_donacion)} aria-label={`Ver detalle de la donación ${d.codigo}`}>
-                          Ver
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
+
+                        {/* Destino */}
+                        <td className="px-3 py-3.5 align-middle">
+                          {d.campana_id ? (
+                            <span
+                              className="inline-flex max-w-[185px] items-center gap-1.5 rounded-full border border-success/25 bg-success-soft px-2.5 py-1 text-xs font-semibold text-success dark:border-success/30 dark:bg-success-soft/60"
+                              title={`Campaña: ${d.campana_nombre || `#${d.campana_id}`}`}
+                            >
+                              <span className="shrink-0">🎯</span>
+                              <span className="truncate">{d.campana_nombre || `Campaña #${d.campana_id}`}</span>
+                            </span>
+                          ) : (
+                            <span
+                              className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-full border border-border bg-surface-inset px-2.5 py-1 text-xs font-semibold text-text-muted"
+                              title="Donación al Inventario Central"
+                            >
+                              <span>📦</span>
+                              <span>Inventario</span>
+                            </span>
+                          )}
+                        </td>
+
+                        {/* Cantidades + progreso de recepción */}
+                        <td className="min-w-[180px] px-3 py-3.5 align-middle">
+                          <div className="flex items-baseline justify-between gap-2">
+                            <span className="font-bold tabular-nums text-text">
+                              {formatoCantidad(d.cantidad, unidad)}
+                            </span>
+                            {rol === 'Administrador' && d.estado !== 'ANULADA' && (
+                              <span className="text-[11px] font-medium tabular-nums text-text-muted">
+                                Disp: <strong className="text-text">{formatoCantidad(d.saldo, unidad)}</strong>
+                              </span>
+                            )}
+                          </div>
+                          {rol === 'Administrador' && (
+                            <div className="mt-1.5 space-y-1">
+                              <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-sunken">
+                                <div
+                                  className={`h-full rounded-full transition-all ${
+                                    porcentajeRecibido >= 100 ? 'bg-success' : 'bg-primary'
+                                  }`}
+                                  style={{ width: `${d.estado === 'ANULADA' ? 0 : porcentajeRecibido}%` }}
+                                />
+                              </div>
+                              <div className="flex items-center justify-between gap-2 text-[11px] tabular-nums text-text-muted">
+                                <span>Recib: {formatoCantidad(d.cantidad_recibida, unidad)}</span>
+                                {d.estado !== 'ANULADA' && pendiente > 0 && (
+                                  <span className="font-semibold text-warning">
+                                    Pend: {formatoCantidad(pendiente, unidad)}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          )}
+                        </td>
+
+                        {/* Donante + Recojo */}
+                        {veDonante && (
+                          <td className="max-w-[190px] px-3 py-3.5 align-middle">
+                            {d.es_anonima ? (
+                              <span className="inline-flex items-center gap-1 rounded-full bg-primary-soft px-2.5 py-0.5 text-xs font-semibold text-primary">
+                                🕵️ Anónimo
+                              </span>
+                            ) : (
+                              <span className="block truncate font-medium text-text" title={d.donante_nombre ?? '—'}>
+                                {d.donante_nombre ?? '—'}
+                              </span>
+                            )}
+                            {d.tiene_recojo && (
+                              <div className="mt-1 space-y-1">
+                                <span
+                                  className="inline-flex max-w-full items-center gap-1 truncate rounded-md bg-surface-elevated border border-border px-1.5 py-0.5 text-[11px] font-semibold text-text-muted"
+                                  title={`Voluntario recojo: ${d.voluntario_nombre || 'Sin asignar'}`}
+                                >
+                                  👤 <span className="truncate">{d.voluntario_nombre || 'Sin voluntario'}</span>
+                                </span>
+                                {d.recojo_tipo_transporte && (d.recojo_costo_bob ?? 0) > 0 && (
+                                  <span
+                                    className="block truncate text-[10px] text-text-muted"
+                                    title={`${ETIQUETA_TRANSPORTE[d.recojo_tipo_transporte]} · ${(d.recojo_costo_bob ?? 0).toFixed(2)} Bs`}
+                                  >
+                                    🚌 {ETIQUETA_TRANSPORTE[d.recojo_tipo_transporte].split('(')[0].trim()} · {(d.recojo_costo_bob ?? 0).toFixed(2)} Bs
+                                  </span>
+                                )}
+                              </div>
+                            )}
+                          </td>
+                        )}
+
+                        {/* Estado (asignación + estado real de recojo en tiempo real) */}
+                        <td className="whitespace-nowrap px-3 py-3.5 align-middle">
+                          <div className="flex flex-col items-start gap-1.5">
+                            <EstadoBadge estado={d.estado} />
+                            {d.tiene_recojo && d.estado_recojo && (
+                              <span
+                                className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-bold ${
+                                  ESTILO_ESTADO_RECOJO[d.estado_recojo] || 'border-border bg-surface-elevated text-text-muted'
+                                }`}
+                                title="Estado actual del recojo actualizado por el voluntario"
+                              >
+                                🚚 {ETIQUETA_ESTADO_RECOJO[d.estado_recojo]}
+                              </span>
+                            )}
+                          </div>
+                        </td>
+
+                        {/* Acciones */}
+                        <td className="whitespace-nowrap px-4 py-3.5 text-right align-middle">
+                          <div className="inline-flex items-center justify-end gap-2">
+                            {puedeConfirmarRecepcion && (
+                              <button
+                                type="button"
+                                className="press inline-flex items-center rounded-xl bg-primary px-3 py-1.5 text-xs font-bold text-on-primary shadow-soft transition-colors hover:bg-primary-hover"
+                                onClick={() => {
+                                  onConfirmRecepcion!(
+                                    d.id_donacion,
+                                    d.tipo_donacion as 'ALIMENTO' | 'MATERIAL' | 'ECONOMICO',
+                                    redondear2((d.cantidad || 0) - d.cantidad_recibida),
+                                    d.unidad ?? null
+                                  );
+                                }}
+                                title="Confirmar recepción física"
+                              >
+                                Recibir
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              className="press inline-flex items-center rounded-xl border border-border bg-surface-elevated px-3 py-1.5 text-xs font-bold text-text transition-colors hover:bg-surface-inset"
+                              onClick={() => setDetalleId(d.id_donacion)}
+                              aria-label={`Ver detalle de la donación ${d.codigo}`}
+                            >
+                              Ver
+                            </button>
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -451,7 +598,18 @@ const DonacionesTab = ({ rol, campanaIdInicial, onCampanaIdConsumido, onConfirmR
                         {d.categoria ? ` · ${d.categoria}` : ''}
                       </p>
                     </div>
-                    <EstadoBadge estado={d.estado} />
+                    <div className="flex flex-col items-end gap-1">
+                      <EstadoBadge estado={d.estado} />
+                      {d.tiene_recojo && d.estado_recojo && (
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-bold ${
+                            ESTILO_ESTADO_RECOJO[d.estado_recojo] || 'border-border bg-surface-elevated text-text-muted'
+                          }`}
+                        >
+                          🚚 {ETIQUETA_ESTADO_RECOJO[d.estado_recojo]}
+                        </span>
+                      )}
+                    </div>
                   </div>
                   <div className="flex items-end justify-between gap-3">
                     <div className="min-w-0">
@@ -492,6 +650,7 @@ const DonacionesTab = ({ rol, campanaIdInicial, onCampanaIdConsumido, onConfirmR
         onClose={() => { setFormulario(null); setCampanaIdModalInicial(undefined); }}
         onGuardado={() => {
           void cargar();
+          onFondoCambio?.();
           void refreshSession().catch(() => undefined);
         }}
       />
@@ -500,7 +659,10 @@ const DonacionesTab = ({ rol, campanaIdInicial, onCampanaIdConsumido, onConfirmR
         donacionId={detalleId}
         rol={rol}
         onClose={() => setDetalleId(null)}
-        onCambio={() => void cargar()}
+        onCambio={() => {
+          void cargar();
+          onFondoCambio?.();
+        }}
       />
     </div>
   );
