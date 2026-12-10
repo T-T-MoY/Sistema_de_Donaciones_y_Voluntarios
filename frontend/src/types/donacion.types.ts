@@ -79,6 +79,8 @@ export interface RecojoDetalle {
   donacion_codigo?: string;
   voluntario_usuario_id: number | null;
   voluntario_nombre: string | null;
+  voluntarios_requeridos?: number;
+  voluntarios_inscritos?: number;
   direccion_recojo: string;
   latitud: number | null;
   longitud: number | null;
@@ -89,9 +91,14 @@ export interface RecojoDetalle {
   financiado_por: FinanciadoPor;
   estado_recojo: EstadoRecojo;
   fecha_recojo: string | null;
+  fecha_programada: string;
+  hora_inicio: string;
+  hora_fin: string;
   observaciones: string | null;
   donante_nombre?: string | null;
+  campana_nombre?: string | null;
   tipo_donacion?: TipoDonacion;
+  mi_participacion_estado?: string | null;
 }
 
 export interface GastoRecojoItem {
@@ -128,6 +135,9 @@ export interface DonacionListaItem {
   voluntario_nombre?: string | null;
   tiene_recojo?: boolean;
   estado_recojo?: EstadoRecojo | null;
+  recojo_tipo_transporte?: TipoTransporteRecojo | null;
+  recojo_costo_bob?: number | null;
+  recojo_financiado_por?: FinanciadoPor | null;
   cantidad_asignada: number | null;
   saldo: number | null;
   cantidad_beneficiario: number | null;
@@ -277,16 +287,18 @@ export interface DonacionFormValores {
   id_estante: string;
   posicion_detalle: string;
   requiere_recojo: boolean;
-  recojo_voluntario_id: string;
   recojo_direccion: string;
+  recojo_fecha: string;
+  recojo_hora_inicio: string;
+  recojo_hora_fin: string;
   recojo_latitud: number | null;
   recojo_longitud: number | null;
   recojo_descripcion_carga: string;
   recojo_tamano_carga: TamanoCarga;
+  recojo_voluntarios_requeridos: number;
   recojo_tipo_transporte: TipoTransporteRecojo;
   recojo_costo_bob: string;
   recojo_financiado_por: FinanciadoPor;
-  recojo_estado: EstadoRecojo;
   recojo_observaciones: string;
 }
 
@@ -316,4 +328,38 @@ export interface EntregaHistorialItem {
   cantidad_total: number;
   estado: string;
   observaciones: string | null;
+}
+
+export interface FondoMonedaResumen {
+  moneda: string;
+  total_donado: number;
+  total_recibido: number;
+  pendiente_confirmar: number;
+  descontado_pasajes: number;
+  descontado_beneficiarios: number;
+  saldo_disponible: number;
+  cantidad_donaciones: number;
+  cantidad_pasajes: number;
+  cantidad_beneficiarios: number;
+}
+
+export type TipoMovimientoFondo = 'INGRESO' | 'EGRESO_PASAJE' | 'EGRESO_BENEFICIARIO';
+
+export interface FondoMovimientoItem {
+  id_movimiento: string;
+  tipo: TipoMovimientoFondo;
+  fecha: string;
+  donacion_id: number;
+  donacion_codigo: string;
+  moneda: string;
+  monto: number;
+  concepto: string;
+  actor_nombre: string | null;
+  referencia: string | null;
+}
+
+export interface FondoEconomicoResumen {
+  resumen_monedas: FondoMonedaResumen[];
+  movimientos: FondoMovimientoItem[];
+  actualizado_en: string;
 }

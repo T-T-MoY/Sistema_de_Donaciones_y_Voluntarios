@@ -8,21 +8,24 @@ import InventarioTab from '../components/donaciones/InventarioTab';
 import EntregasTab from '../components/donaciones/EntregasTab';
 import MapaRecojosLista from '../components/donaciones/MapaRecojo';
 import RecepcionModal from '../components/donaciones/RecepcionModal';
+import FondoEconomicoTab from '../components/donaciones/FondoEconomicoTab';
 import donacionApi from '../api/donacion.api';
 import {
   ETIQUETA_ESTADO_RECOJO,
   ETIQUETA_FINANCIADO,
   ETIQUETA_TAMANO_CARGA,
   ETIQUETA_TRANSPORTE,
+  formatoNumero,
 } from '../utils/donacionFormat';
-import type { RecojoDetalle, RolDonaciones } from '../types/donacion.types';
+import type { FondoEconomicoResumen, RecojoDetalle, RolDonaciones } from '../types/donacion.types';
 
-type Pestana = 'donaciones' | 'mapa_recojos' | 'inventario' | 'reportes';
+type Pestana = 'donaciones' | 'fondo_economico' | 'mapa_recojos' | 'inventario' | 'reportes';
 
 const DonacionesPage = () => {
   const { usuario } = useAuth();
   const [searchParams, setSearchParams] = useSearchParams();
   const campanaIdDesdeUrl = searchParams.get('campanaId');
+  const donacionMapaId = searchParams.get('donacionId') ? Number(searchParams.get('donacionId')) : null;
   const [campanaIdInicial, setCampanaIdInicial] = useState<number | undefined>(
     campanaIdDesdeUrl ? Number(campanaIdDesdeUrl) : undefined
   );
@@ -30,7 +33,9 @@ const DonacionesPage = () => {
   const roles = (usuario?.roles?.length ? usuario.roles : [usuario?.rol || '']).map((r) => r.trim());
   const rolesLower = roles.map((r) => r.toLowerCase());
   const esAdmin = rolesLower.includes('administrador') || rolesLower.includes('admin');
-  const esVoluntario = rolesLower.includes('voluntario') || Boolean(usuario?.es_coordinador);
+  const esCoordinador = Boolean(usuario?.es_coordinador) || rolesLower.includes('coordinador');
+  const puedeVerFondo = esAdmin || esCoordinador;
+  const esVoluntario = rolesLower.includes('voluntario') || esCoordinador;
   const esBeneficiario = rolesLower.includes('beneficiario');
 
   const rol: RolDonaciones = esAdmin
@@ -43,6 +48,7 @@ const DonacionesPage = () => {
 
   const pestanasDisponibles: { id: Pestana; etiqueta: string }[] = [
     { id: 'donaciones', etiqueta: 'Donaciones' },
+    ...(puedeVerFondo ? [{ id: 'fondo_economico' as Pestana, etiqueta: 'Fondo económico' }] : []),
     ...(esAdmin || esVoluntario ? [{ id: 'mapa_recojos' as Pestana, etiqueta: 'Mapa de recojos' }] : []),
     ...(esAdmin ? [{ id: 'inventario' as Pestana, etiqueta: 'Inventario y asignaciones' }] : []),
     ...(esAdmin ? [{ id: 'reportes' as Pestana, etiqueta: 'Reportes' }] : []),
@@ -56,6 +62,8 @@ const DonacionesPage = () => {
 
   const [recojos, setRecojos] = useState<RecojoDetalle[]>([]);
   const [cargandoRecojos, setCargandoRecojos] = useState(false);
+  const [fondo, setFondo] = useState<FondoEconomicoResumen | null>(null);
+  const [refreshKey, setRefreshKey] = useState(0);
 
   // Reception modal state (Phase 3)
   const [abreRecepcion, setAbreRecepcion] = useState(false);
@@ -71,6 +79,20 @@ const DonacionesPage = () => {
     setRecepcionUnidad(unidad);
     setAbreRecepcion(true);
   }, []);
+
+  const cargarFondo = useCallback(async () => {
+    if (!puedeVerFondo) return;
+    try {
+      setFondo(await donacionApi.fondoEconomico());
+    } catch {
+      // Mantiene último valor si hay error temporal
+    }
+  }, [puedeVerFondo]);
+
+  const notificarCambioFondo = useCallback(() => {
+    setRefreshKey((k) => k + 1);
+    void cargarFondo();
+  }, [cargarFondo]);
 
   const cargarRecojos = useCallback(async () => {
     if (!esAdmin && !esVoluntario) return;
@@ -89,14 +111,77 @@ const DonacionesPage = () => {
   }, []);
 
   useEffect(() => {
-    if (pestana === 'mapa_recojos') void cargarRecojos();
+    const solicitada = searchParams.get('seccion') as Pestana | null;
+    if (solicitada && pestanasDisponibles.some((p) => p.id === solicitada)) {
+      setPestana(solicitada);
+    }
+  }, [searchParams]);
+
+  useEffect(() => {
+    if (!puedeVerFondo) return;
+    void cargarFondo();
+    const intervalo = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void cargarFondo();
+    }, 10_000);
+    return () => window.clearInterval(intervalo);
+  }, [puedeVerFondo, cargarFondo]);
+
+  useEffect(() => {
+    if (pestana !== 'mapa_recojos') return;
+    void cargarRecojos();
+    const intervalo = window.setInterval(() => {
+      if (document.visibilityState === 'visible') void cargarRecojos();
+    }, 12_000);
+    return () => window.clearInterval(intervalo);
   }, [pestana, cargarRecojos]);
 
   return (
-    <div className="mx-auto -mt-2 w-full max-w-6xl space-y-6 px-4 pb-6 pt-0 sm:px-6 md:-mt-4 md:pb-10">
-      <header>
-        <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-text-muted">Módulo</p>
-        <h1 className="font-display text-2xl font-extrabold tracking-[-0.04em] text-text md:text-3xl">Gestión de donaciones</h1>
+    <div className="mx-auto -mt-2 w-full max-w-7xl space-y-6 px-4 pb-6 pt-0 sm:px-6 md:-mt-4 md:pb-10">
+      <header className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+        <div>
+          <p className="text-[11px] font-bold uppercase tracking-[0.2em] text-text-muted">Módulo</p>
+          <h1 className="font-display text-2xl font-extrabold tracking-[-0.04em] text-text md:text-3xl">Gestión de donaciones</h1>
+        </div>
+
+        {puedeVerFondo && fondo && (
+          <div className="flex flex-wrap items-center gap-3 rounded-2xl border border-primary/25 bg-surface px-4 py-3 shadow-soft">
+            {fondo.resumen_monedas.map((m) => (
+              <div key={m.moneda} className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
+                <div>
+                  <span className="block text-[10px] font-bold uppercase tracking-[0.12em] text-primary">
+                    Fondo disponible ({m.moneda})
+                  </span>
+                  <span className="font-display text-lg font-extrabold tabular-nums text-text">
+                    {formatoNumero(m.saldo_disponible)} {m.moneda === 'BOB' ? 'Bs' : m.moneda}
+                  </span>
+                </div>
+                <div className="hidden h-7 w-px bg-border sm:block" />
+                <div className="flex flex-wrap gap-3 text-[11px] tabular-nums text-text-muted">
+                  <span>
+                    Donado: <strong className="text-success">{formatoNumero(m.total_recibido)}</strong>
+                  </span>
+                  {m.moneda === 'BOB' && (
+                    <span>
+                      Pasajes: <strong className="text-warning">−{formatoNumero(m.descontado_pasajes)}</strong>
+                    </span>
+                  )}
+                  <span>
+                    Beneficiarios: <strong className="text-text">−{formatoNumero(m.descontado_beneficiarios)}</strong>
+                  </span>
+                </div>
+              </div>
+            ))}
+            {pestana !== 'fondo_economico' && (
+              <button
+                type="button"
+                onClick={() => setPestana('fondo_economico')}
+                className="press ml-auto rounded-xl border border-primary/35 bg-primary-soft px-3 py-1.5 text-xs font-bold text-primary hover:bg-primary hover:text-on-primary transition-colors"
+              >
+                Ver movimientos
+              </button>
+            )}
+          </div>
+        )}
       </header>
 
       {pestanasDisponibles.length > 1 && (
@@ -130,7 +215,13 @@ const DonacionesPage = () => {
             campanaIdInicial={campanaIdInicial}
             onCampanaIdConsumido={() => setCampanaIdInicial(undefined)}
             onConfirmRecepcion={onConfirmRecepcion}
+            onFondoCambio={notificarCambioFondo}
+            refreshKey={refreshKey}
           />
+        )}
+
+        {puedeVerFondo && pestana === 'fondo_economico' && (
+          <FondoEconomicoTab refreshKey={refreshKey} />
         )}
 
         {(esAdmin || esVoluntario) && pestana === 'mapa_recojos' && (
@@ -151,7 +242,7 @@ const DonacionesPage = () => {
               </button>
             </div>
 
-            <MapaRecojosLista recojos={recojos} altura="430px" />
+            <MapaRecojosLista recojos={recojos} altura="430px" donacionDestacadaId={donacionMapaId} />
 
             <div className="overflow-x-auto rounded-2xl border border-border bg-surface">
               <table className="w-full min-w-[780px] text-left text-sm">
@@ -167,7 +258,14 @@ const DonacionesPage = () => {
                 </thead>
                 <tbody className="divide-y divide-border">
                   {recojos.map((r) => (
-                    <tr key={r.id_recojo}>
+                    <tr
+                      key={r.id_recojo}
+                      className={
+                        r.id_donacion === donacionMapaId
+                          ? 'bg-primary-soft/50 ring-1 ring-inset ring-primary/40'
+                          : 'hover:bg-surface-elevated/40'
+                      }
+                    >
                       <td className="px-4 py-3 font-semibold text-primary">{r.donacion_codigo}</td>
                       <td className="px-4 py-3 text-text">{r.direccion_recojo}</td>
                       <td className="px-4 py-3">
@@ -224,6 +322,7 @@ const DonacionesPage = () => {
             onClose={() => setAbreRecepcion(false)}
             onSuccess={() => {
               void cargarRecojos();
+              notificarCambioFondo();
               setAbreRecepcion(false);
             }}
           />

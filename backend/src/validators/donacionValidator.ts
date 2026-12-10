@@ -83,6 +83,12 @@ export const validarRecojo = (
   if (!direccion) errores.push('La dirección de recojo es obligatoria cuando se registra un recojo.');
   else if (direccion.length > 255) errores.push('La dirección de recojo no puede superar los 255 caracteres.');
 
+  const fechaProgramada = aTexto(raw.fecha_programada);
+  const horaInicio = aTexto(raw.hora_inicio);
+  const horaFin = aTexto(raw.hora_fin);
+  if (!esFechaISO(fechaProgramada) || fechaProgramada <= fechaHoyBolivia()) errores.push('Indica una fecha de recojo válida, posterior a hoy.');
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(horaInicio) || !/^([01]\d|2[0-3]):[0-5]\d$/.test(horaFin) || horaInicio >= horaFin) errores.push('Indica un rango horario válido para el recojo.');
+
   const descCarga = aTexto(raw.descripcion_carga);
   if (!descCarga) errores.push('Indica qué se recoge (descripción de la carga) para definir el transporte.');
   else if (descCarga.length > 255) errores.push('La descripción de carga no puede superar los 255 caracteres.');
@@ -93,6 +99,17 @@ export const validarRecojo = (
     : 'PEQUENO';
   if (!(TAMANOS_CARGA as readonly string[]).includes(tamanoRaw)) {
     errores.push('El tamaño o peso de la carga no es válido.');
+  }
+  const minimoVoluntarios = tamano === 'GRANDE_PESADO' ? 3 : tamano === 'MEDIANO' ? 2 : 1;
+  const voluntariosRequeridos = vacio(raw.voluntarios_requeridos)
+    ? minimoVoluntarios
+    : aEntero(raw.voluntarios_requeridos);
+  if (
+    voluntariosRequeridos === null ||
+    voluntariosRequeridos < minimoVoluntarios ||
+    voluntariosRequeridos > 10
+  ) {
+    errores.push(`La carga requiere entre ${minimoVoluntarios} y 10 voluntarios.`);
   }
 
   const transpRaw = aTexto(raw.tipo_transporte || 'TRANSPORTE_PROPIO').toUpperCase();
@@ -152,10 +169,14 @@ export const validarRecojo = (
   return {
     voluntario_usuario_id: volId,
     direccion_recojo: direccion,
+    fecha_programada: fechaProgramada,
+    hora_inicio: horaInicio,
+    hora_fin: horaFin,
     latitud: lat,
     longitud: lng,
     descripcion_carga: descCarga,
     tamano_carga: tamano,
+    voluntarios_requeridos: voluntariosRequeridos ?? minimoVoluntarios,
     tipo_transporte: tipoTransporte,
     costo_transporte_bob: costo,
     financiado_por: financiado,

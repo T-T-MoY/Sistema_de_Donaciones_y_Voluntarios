@@ -190,6 +190,11 @@ const Perfil = () => {
     // =====================================================
     useEffect(() => {
         const fetchPerfil = async (): Promise<void> => {
+            if (!perfilInicialRef.current) {
+                setMensaje({ texto: '', tipo: '' });
+                setErrores({});
+                setTouched({});
+            }
             try {
                 const res = await axios.get<PerfilResponse>(
                     `${apiUrl}/usuarios/perfil`,
@@ -301,8 +306,27 @@ const Perfil = () => {
         }
     };
 
+    const limpiarMensajes = (): void => {
+        setMensaje({ texto: '', tipo: '' });
+        setErrores({});
+        setTouched({});
+    };
+
+    const cambiarPestana = (nueva: Pestana): void => {
+        setPestana(nueva);
+        limpiarMensajes();
+        if (nueva !== 'seguridad') {
+            setFormData((prev) => ({
+                ...prev,
+                passwordActual: '',
+                passwordNueva: '',
+                passwordConfirmar: '',
+            }));
+        }
+    };
+
     const irASeguridad = (): void => {
-        setPestana('seguridad');
+        cambiarPestana('seguridad');
         document.getElementById('perfil-form')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
     };
 
@@ -314,38 +338,40 @@ const Perfil = () => {
         setMensaje({ texto: '', tipo: '' });
 
         const erroresEncontrados: Errores = {};
+        const quiereCambiarContrasena = Boolean(formData.passwordNueva || formData.passwordConfirmar);
 
-        // Validaciones comunes a todos los roles
-        const errNombre = validarCampo('nombre', formData.nombre, formData);
-        if (errNombre) erroresEncontrados.nombre = errNombre;
-
-        const errPaterno = validarCampo('paterno', formData.paterno, formData);
-        if (errPaterno) erroresEncontrados.paterno = errPaterno;
-
-        const errCorreo = validarCampo('correo', formData.correo, formData);
-        if (errCorreo) erroresEncontrados.correo = errCorreo;
-
-        const errCelular = validarCampo('telefono', formData.celular, formData);
-        if (errCelular) erroresEncontrados.celular = errCelular;
-
-        // Validaciones de contraseña (todos los roles)
-        if (formData.passwordNueva || formData.passwordConfirmar) {
-            if (!formData.passwordActual) {
-                setPestana('seguridad');
-                setMensaje({ texto: 'Debés ingresar tu contraseña actual para cambiarla.', tipo: 'error' });
+        if (pestana === 'seguridad') {
+            if (quiereCambiarContrasena) {
+                if (!formData.passwordActual) {
+                    setMensaje({ texto: 'Debés ingresar tu contraseña actual para cambiarla.', tipo: 'error' });
+                    return;
+                }
+                const validPwd = esContraseñaSegura(formData.passwordNueva);
+                if (!validPwd.valido) {
+                    setMensaje({ texto: validPwd.error ?? 'Contraseña inválida.', tipo: 'error' });
+                    return;
+                }
+                if (formData.passwordNueva !== formData.passwordConfirmar) {
+                    setMensaje({ texto: 'Las contraseñas nuevas no coinciden.', tipo: 'error' });
+                    return;
+                }
+            } else if (!archivoFoto) {
                 return;
             }
-            const validPwd = esContraseñaSegura(formData.passwordNueva);
-            if (!validPwd.valido) {
-                setPestana('seguridad');
-                setMensaje({ texto: validPwd.error ?? 'Contraseña inválida.', tipo: 'error' });
-                return;
-            }
-            if (formData.passwordNueva !== formData.passwordConfirmar) {
-                setPestana('seguridad');
-                setMensaje({ texto: 'Las contraseñas nuevas no coinciden.', tipo: 'error' });
-                return;
-            }
+        }
+
+        if (pestana === 'personal') {
+            CAMPOS_PERSONALES.forEach((campo) => {
+                const err = validarCampo(campo === 'celular' ? 'telefono' : campo, formData[campo as keyof FormData], formData);
+                if (err) erroresEncontrados[campo] = err;
+            });
+        }
+
+        if (pestana === 'ubicacion' && esDonante) {
+            (['calle', 'zona', 'ciudad'] as const).forEach((campo) => {
+                const err = validarCampo(campo, formData[campo], formData);
+                if (err) erroresEncontrados[campo] = err;
+            });
         }
 
         if (Object.keys(erroresEncontrados).length > 0) {
@@ -353,11 +379,6 @@ const Perfil = () => {
             const tocados: Touched = {};
             Object.keys(erroresEncontrados).forEach((k) => { tocados[k] = true; });
             setTouched(tocados);
-
-            // Llevar al usuario a la pestaña donde está el primer error
-            const hayErrorPersonal = Object.keys(erroresEncontrados).some((k) => CAMPOS_PERSONALES.includes(k));
-            setPestana(hayErrorPersonal ? 'personal' : 'ubicacion');
-
             setMensaje({ texto: 'Revisá los campos marcados en rojo.', tipo: 'error' });
             return;
         }
@@ -365,20 +386,26 @@ const Perfil = () => {
         setCargando(true);
         try {
             const dataToSend = new FormData();
-            dataToSend.append('nombre', formData.nombre.trim());
-            dataToSend.append('paterno', formData.paterno.trim());
-            dataToSend.append('materno', formData.materno?.trim() || '');
-            dataToSend.append('correo', formData.correo.toLowerCase().trim());
-            dataToSend.append('telefono', formData.celular);
 
-            if (esDonante) {
+            if (pestana === 'personal') {
+                dataToSend.append('nombre', formData.nombre.trim());
+                dataToSend.append('paterno', formData.paterno.trim());
+                dataToSend.append('materno', formData.materno?.trim() || '');
+                dataToSend.append('correo', formData.correo.toLowerCase().trim());
+                dataToSend.append('telefono', formData.celular);
+            }
+
+            if (pestana === 'ubicacion' && esDonante) {
                 dataToSend.append('calle', formData.calle);
                 dataToSend.append('zona', formData.zona);
                 dataToSend.append('ciudad', formData.ciudad);
             }
 
-            if (formData.passwordActual) dataToSend.append('passwordActual', formData.passwordActual);
-            if (formData.passwordNueva) dataToSend.append('passwordNueva', formData.passwordNueva);
+            if (pestana === 'seguridad' && quiereCambiarContrasena) {
+                dataToSend.append('passwordActual', formData.passwordActual);
+                dataToSend.append('passwordNueva', formData.passwordNueva);
+            }
+
             if (archivoFoto) dataToSend.append('foto', archivoFoto);
 
             const respuesta = await axios.put<PerfilUpdateResponse>(
@@ -392,6 +419,8 @@ const Perfil = () => {
             );
 
             setMensaje({ texto: 'Perfil actualizado correctamente.', tipo: 'exito' });
+            setErrores({});
+            setTouched({});
 
             if (respuesta.data.token) {
                 login(respuesta.data.token);
@@ -687,7 +716,7 @@ const Perfil = () => {
                                     id={`tab-${p.id}`}
                                     aria-selected={pestana === p.id}
                                     aria-controls={`panel-${p.id}`}
-                                    onClick={() => setPestana(p.id)}
+                                    onClick={() => cambiarPestana(p.id)}
                                     className={`press whitespace-nowrap rounded-xl px-4 py-2.5 text-[11.5px] font-bold uppercase tracking-[0.12em] transition-colors duration-200 ${
                                         pestana === p.id
                                             ? 'bg-primary-soft text-text'

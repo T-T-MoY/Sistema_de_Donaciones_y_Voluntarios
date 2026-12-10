@@ -1,6 +1,0 @@
--- =========================================================
--- 03_procedures.sql
--- Procedimientos almacenados (CREATE PROCEDURE) y cursores
--- (Actualmente no hay procedimientos definidos en el sistema;
---  la lógica de negocio reside en 02_functions.sql)
--- =========================================================

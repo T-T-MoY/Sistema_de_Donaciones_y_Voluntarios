@@ -2,7 +2,7 @@
 // ============================================================================
 // LLAMADAS HTTP: Módulo Gestión de Campañas y Actividades
 // ============================================================================
-import api from './client';
+import api, { API_URL } from './client';
 import type {
   Campana,
   CampanaFormDTO,
@@ -10,6 +10,9 @@ import type {
   ActividadFormDTO,
   ActividadFoto,
   ParticipacionItem,
+  ReporteCampana,
+  ReporteActividad,
+  VoluntarioResumen,
 } from '../types/campana.types';
 
 export const campanaApi = {
@@ -20,7 +23,7 @@ export const campanaApi = {
   },
 
   listarActividadesPublicas: async (): Promise<Actividad[]> => {
-    const res = await api.get('/campanas/publicas/actividades');
+    const res = await api.get('/campanas/publicas/actividades?sin_asociacion=true');
     return res.data;
   },
 
@@ -90,6 +93,14 @@ export const campanaApi = {
   },
 
   // --- Fotografías de actividades ---
+  fotoPublicaUrl: (idActividad: number, idFoto: number): string =>
+    `${API_URL}/campanas/publicas/actividades/${idActividad}/fotos/${idFoto}`,
+
+  listarFotosActividadPublicas: async (idActividad: number): Promise<ActividadFoto[]> => {
+    const res = await api.get(`/campanas/publicas/actividades/${idActividad}/fotos`);
+    return res.data;
+  },
+
   listarFotosActividad: async (idActividad: number): Promise<ActividadFoto[]> => {
     const res = await api.get(`/campanas/actividades/${idActividad}/fotos`);
     return res.data;
@@ -152,24 +163,45 @@ export const campanaApi = {
 
   registrarAsistencia: async (
     idParticipacion: number,
-    data: { asistio: boolean; horas_acreditadas?: number; observaciones?: string; calificacion?: number }
+    data: {
+      asistio: boolean;
+      horas_acreditadas?: number;
+      observaciones?: string;
+      calificacion?: number;
+      justificada?: boolean;
+    }
   ): Promise<{ mensaje: string; participacion: ParticipacionItem }> => {
     const res = await api.post(`/campanas/actividades/participaciones/${idParticipacion}/asistencia`, data);
     return res.data;
   },
 
-  bloquearVoluntario: async (idUsuario: number, motivo: string, tipo: 'MANUAL' | 'AUTOMATICO'): Promise<{ mensaje: string }> => {
-    const res = await api.post(`/voluntarios/${idUsuario}/bloquear`, { motivo, tipo });
+  listarResumenVoluntarios: async (): Promise<VoluntarioResumen[]> => {
+    const res = await api.get('/campanas/voluntarios/resumen');
+    return res.data;
+  },
+
+  bloquearVoluntario: async (idUsuario: number, motivo: string, tipo: 'MANUAL' | 'AUTOMATICO' = 'MANUAL'): Promise<{ mensaje: string }> => {
+    const res = await api.post(`/campanas/voluntarios/${idUsuario}/bloquear`, { motivo, tipo });
     return res.data;
   },
 
   desbloquearVoluntario: async (idUsuario: number, motivo: string): Promise<{ mensaje: string }> => {
-    const res = await api.post(`/voluntarios/${idUsuario}/desbloquear`, { motivo });
+    const res = await api.post(`/campanas/voluntarios/${idUsuario}/desbloquear`, { motivo });
     return res.data;
   },
 
   listarVoluntariosBloqueados: async (): Promise<ParticipacionItem[]> => {
-    const res = await api.get('/voluntarios/bloqueados');
+    const res = await api.get('/campanas/voluntarios/bloqueados');
+    return res.data;
+  },
+
+  obtenerReporteCampana: async (idCampana: number): Promise<ReporteCampana> => {
+    const res = await api.get(`/campanas/${idCampana}/reporte`);
+    return res.data;
+  },
+
+  obtenerReporteActividad: async (idActividad: number): Promise<ReporteActividad> => {
+    const res = await api.get(`/campanas/actividades/${idActividad}/reporte`);
     return res.data;
   },
 };
